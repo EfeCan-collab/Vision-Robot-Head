@@ -1,0 +1,134 @@
+"""The Claude conversation loop.
+
+A manual tool loop (instead of the SDK's tool runner) so that every tool call
+from an MCP server on your PC can be shown to you and approved first.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Protocol
+
+from anthropic import AsyncAnthropic
+from anthropic.lib.tools import ToolError
+
+from .config import AppConfig
+from .mcp_hub import McpHub
+
+log = logging.getLogger(__name__)
+
+MAX_STEPS_PER_TURN = 30
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+class AgentUI(Protocol):
+    def text(self, text: str) -> None: ...
+    def tool_call(self, server: str, name: str, args: dict) -> None: ...
+    def tool_result(self, name: str, ok: bool, summary: str) -> None: ...
+    def notice(self, text: str) -> None: ...
+    async def approve(self, server: str, name: str, args: dict) -> bool: ...
+
+
+class Agent:
+    def __init__(self, cfg: AppConfig, hub: McpHub, ui: AgentUI, client: AsyncAnthropic | None = None):
+        self.cfg = cfg
+        self.hub = hub
+        self.ui = ui
+        # No api_key in config -> the SDK reads ANTHROPIC_API_KEY (or an `ant auth login` profile).
+        self.client = client or (AsyncAnthropic(api_key=cfg.api_key) if cfg.api_key else AsyncAnthropic())
+        self.messages: list[dict[str, Any]] = []
+        self.always_allowed: set[str] = set()
+        notes = hub.server_notes()
+        self.system = cfg.system_prompt + ("\n\n" + notes if notes else "")
+
+    def reset(self) -> None:
+        self.messages.clear()
+
+    async def send(self, user_text: str) -> None:
+        """Runs one user turn to completion, calling tools as Claude asks."""
+        turn_start = len(self.messages)
+        self.messages.append({"role": "user", "content": user_text})
+
+        for _ in range(MAX_STEPS_PER_TURN):
+            response = await self.client.beta.messages.create(
+                model=self.cfg.model,
+                max_tokens=self.cfg.max_tokens,
+                system=self.system,
+                messages=self.messages,
+                tools=self.hub.tool_params(),
+                thinking={"type": "adaptive"},
+                output_config={"effort": self.cfg.effort},
+                cache_control={"type": "ephemeral"},  # caches tools + system + history between calls
+                betas=[FALLBACK_BETA],
+                fallbacks="default",  # retry on a substitute model if a safety classifier declines
+            )
+
+            if response.stop_reason == "refusal":
+                # Drop the declined turn so the conversation stays usable.
+                del self.messages[turn_start:]
+                self.ui.notice("Claude declined this request. Try rephrasing it.")
+                return
+
+            # Keep the whole content (thinking blocks included) exactly as returned.
+            self.messages.append({"role": "assistant", "content": response.content})
+            for block in response.content:
+                if block.type == "text" and block.text.strip():
+                    self.ui.text(block.text)
+
+            if response.stop_reason == "max_tokens":
+                self.ui.notice("Reply was cut off (max_tokens). Raise max_tokens in config.json if this repeats.")
+                if any(b.type == "tool_use" for b in response.content):
+                    del self.messages[turn_start:]
+                return
+            if response.stop_reason != "tool_use":
+                return
+
+            results = []
+            for block in response.content:
+                if block.type == "tool_use":
+                    results.append(await self._run_tool(block))
+            self.messages.append({"role": "user", "content": results})
+
+        self.ui.notice(f"Stopped after {MAX_STEPS_PER_TURN} tool steps in one turn.")
+
+    async def _run_tool(self, block) -> dict:
+        args = block.input if isinstance(block.input, dict) else {}
+        hub_tool = self.hub.tools.get(block.name)
+        if hub_tool is None:
+            return _error(block.id, f"Unknown tool {block.name!r}.")
+
+        self.ui.tool_call(hub_tool.server, block.name, args)
+        if hub_tool.require_approval and block.name not in self.always_allowed:
+            if not await self.ui.approve(hub_tool.server, block.name, args):
+                self.ui.tool_result(block.name, False, "declined by user")
+                return _error(block.id, "The user declined this tool call.")
+
+        try:
+            content = await hub_tool.tool.call(args)
+        except ToolError as e:  # the MCP server reported an error
+            self.ui.tool_result(block.name, False, str(e)[:200])
+            return {"type": "tool_result", "tool_use_id": block.id, "content": e.content, "is_error": True}
+        except Exception as e:  # bad arguments, server gone, unsupported content, ...
+            log.exception("tool %s failed", block.name)
+            self.ui.tool_result(block.name, False, repr(e)[:200])
+            return _error(block.id, f"Tool failed: {e!r}")
+
+        self.ui.tool_result(block.name, True, _summary(content))
+        return {"type": "tool_result", "tool_use_id": block.id, "content": content}
+
+
+def _error(tool_use_id: str, text: str) -> dict:
+    return {"type": "tool_result", "tool_use_id": tool_use_id, "content": text, "is_error": True}
+
+
+def _summary(content: Any) -> str:
+    if isinstance(content, str):
+        return content[:200]
+    parts = []
+    for b in content or []:
+        if b.get("type") == "text":
+            parts.append(b["text"][:200])
+        else:
+            parts.append(f"[{b.get('type')}]")
+    return " ".join(parts)[:200] or json.dumps(content)[:200]

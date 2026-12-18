@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robot-app"
+version = "0.1.0"
+description = "Vision Robot Head: PC app. Talks to Claude with your API key and connects MCP servers on this PC plus the robot."
+requires-python = ">=3.10"
+dependencies = [
+    "anthropic[mcp]>=2.23",
+    "mcp>=2.3,<3",
+    "anyio>=4",
+]
+
+[project.scripts]
+robot-app = "robot_app.cli:main"
+
+[tool.setuptools]
+packages = ["robot_app"]

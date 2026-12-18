@@ -1,0 +1,23 @@
+{
+  "model": "claude-opus-5-5",
+  "effort": "medium",
+  "max_tokens": 16000,
+
+  "robot": {
+    "url": "http://robothead.local:8765/mcp",
+    "token": "${ROBOT_TOKEN}"
+  },
+
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\YOU\\Documents\\robot"],
+      "require_approval": true
+    },
+    "example-remote": {
+      "url": "https://example.com/mcp",
+      "headers": {"Authorization": "Bearer ${EXAMPLE_TOKEN}"},
+      "disabled": true
+    }
+  }
+}
