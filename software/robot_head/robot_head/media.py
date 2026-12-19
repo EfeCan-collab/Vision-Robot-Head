@@ -20,9 +20,21 @@ log = logging.getLogger(__name__)
 
 # Pi Camera Module 3 through the rpicam-apps that ship with Raspberry Pi OS Bookworm.
 DEFAULT_CAMERA_CMD = "rpicam-still -n -t 300 --width 1280 --height 960 -q 85 -e jpg -o -"
-# espeak-ng is instant on a Pi Zero 2 W. For a nicer voice install piper and use e.g.
-#   piper --model en_US-lessac-medium.onnx --output_file {wav}   (text is sent on stdin)
-DEFAULT_TTS_CMD = "espeak-ng --stdin -v en-us -s 165 -w {wav}"
+# espeak-ng is instant on a Pi Zero 2 W but sounds robotic. For a far more human voice
+# install piper (install.sh can do it) and use e.g.
+#   piper --model /opt/piper/voices/en_US-lessac-low.onnx --length_scale {length} --output_file {wav}
+# Placeholders: {wav} output file, {voice} language/voice, {speed} words/min, {pitch} 0-99,
+# {length} piper speed factor (1 = normal, >1 slower). Text is sent on stdin.
+DEFAULT_TTS_CMD = "espeak-ng --stdin -v {voice} -s {speed} -p {pitch} -w {wav}"
+
+# How the voice changes with emotion: (speed wpm, pitch, piper length_scale)
+VOICE_STYLE = {
+    "neutral": (165, 50, 1.0), "happy": (175, 62, 0.95), "excited": (190, 70, 0.85),
+    "surprised": (180, 70, 0.9), "curious": (170, 58, 1.0), "thinking": (150, 48, 1.1),
+    "confused": (155, 55, 1.05), "sleepy": (130, 38, 1.3), "bored": (145, 42, 1.15),
+    "suspicious": (150, 44, 1.1), "angry": (175, 38, 0.95), "sad": (135, 35, 1.25),
+    "shy": (150, 55, 1.1), "scared": (190, 68, 0.85),
+}
 DEFAULT_PLAY_CMD = "aplay -q {wav}"
 
 
@@ -43,48 +55,66 @@ class Camera:
 
 class Voice:
     def __init__(self, head: Head, tts_cmd: str = DEFAULT_TTS_CMD, play_cmd: str = DEFAULT_PLAY_CMD,
-                 simulate: bool = False):
+                 simulate: bool = False, voice: str = "en-us", piper_model: str | None = None):
         self.head = head
         self.tts_cmd = tts_cmd
+        self.voice = voice
+        self.piper_model = piper_model
+        self._piper = None  # loaded on first use, then kept in memory (fast)
+        self.speaking_until = 0.0  # the microphone ignores audio until then (no self-hearing)
         self.play_cmd = play_cmd
         self.simulate = simulate
         self._lock = threading.Lock()  # one sentence at a time
 
-    def speak(self, text: str) -> float:
+    def speak(self, text: str, emotion: str = "neutral") -> float:
         """Speaks text out loud and moves the jaw with the loudness. Returns seconds spoken."""
         text = text.strip()
         if not text:
             return 0.0
+        style = VOICE_STYLE.get(emotion, VOICE_STYLE["neutral"])
         with self._lock:
-            if self.simulate:
-                duration = max(0.6, len(text) / 14.0)  # about 14 characters per second
-                envelope = [abs(((i * 7) % 10) - 5) / 5 for i in range(int(duration * 20))]
-                self._animate_jaw(envelope, 0.05)
-                return duration
-
-            fd, wav_path = tempfile.mkstemp(suffix=".wav")
-            os.close(fd)
+            self.speaking_until = time.monotonic() + 3600
             try:
-                self._synthesize(text, wav_path)
-                envelope, step = _wav_envelope(wav_path, step_s=0.05)
-                player = subprocess.Popen(shlex.split(self.play_cmd.format(wav=wav_path)))
-                self._animate_jaw(envelope, step)
-                player.wait(timeout=120)
-                return len(envelope) * step
+                return self._speak_locked(text, style)
             finally:
-                try:
-                    os.remove(wav_path)
-                except OSError:
-                    pass
+                self.speaking_until = time.monotonic() + 0.7
 
-    def _synthesize(self, text: str, wav_path: str) -> None:
-        cmd = self.tts_cmd.format(wav=wav_path)
-        if "{text}" in self.tts_cmd:
-            cmd = self.tts_cmd.format(wav=wav_path, text=shlex.quote(text))
-            proc = subprocess.run(shlex.split(cmd), capture_output=True, timeout=60)
-        else:
-            # text on stdin avoids any quoting problems
-            proc = subprocess.run(shlex.split(cmd), input=text.encode("utf-8"), capture_output=True, timeout=60)
+    def _speak_locked(self, text: str, style: tuple) -> float:
+        if self.simulate:
+            duration = max(0.6, len(text) / 14.0)  # about 14 characters per second
+            envelope = [abs(((i * 7) % 10) - 5) / 5 for i in range(int(duration * 20))]
+            self._animate_jaw(envelope, 0.05)
+            return duration
+
+        fd, wav_path = tempfile.mkstemp(suffix=".wav")
+        os.close(fd)
+        try:
+            self._synthesize(text, wav_path, style)
+            envelope, step = _wav_envelope(wav_path, step_s=0.05)
+            player = subprocess.Popen(shlex.split(self.play_cmd.format(wav=wav_path)))
+            self._animate_jaw(envelope, step)
+            player.wait(timeout=120)
+            return len(envelope) * step
+        finally:
+            try:
+                os.remove(wav_path)
+            except OSError:
+                pass
+
+    def _synthesize(self, text: str, wav_path: str, style: tuple) -> None:
+        speed, pitch, length = style
+        if self.piper_model:
+            from piper_tts import PiperVoice, SynthesisConfig  # pip install piper-tts
+
+            if self._piper is None:
+                log.info("loading piper voice %s", self.piper_model)
+                self._piper = PiperVoice.load(self.piper_model)
+            with wave.open(wav_path, "wb") as wav:
+                self._piper.synthesize_wav(text, wav, SynthesisConfig(length_scale=length))
+            return
+        # text goes on stdin, which avoids any quoting problems
+        cmd = self.tts_cmd.format(wav=wav_path, voice=self.voice, speed=speed, pitch=pitch, length=length)
+        proc = subprocess.run(shlex.split(cmd), input=text.encode("utf-8"), capture_output=True, timeout=60)
         if proc.returncode != 0:
             raise RuntimeError(f"TTS failed: {proc.stderr.decode(errors='replace')[-400:]}")
 

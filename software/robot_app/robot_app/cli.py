@@ -1,7 +1,10 @@
-"""Terminal chat for the robot head.
+"""Command line entry points.
 
-  python -m robot_app chat  [--config config.json]
-  python -m robot_app tools [--config config.json]
+  python -m robot_app brain      [--config ...] [--local]   the robot's AI server (run on the Pi)
+  python -m robot_app companion  --robot ... --key ...      lend this laptop's MCP servers to the robot
+  python -m robot_app chat       [--config ...]             terminal chat (no browser)
+  python -m robot_app tools      [--config ...]             list connected MCP servers and tools
+  python -m robot_app mcp home_assistant                    run a built-in MCP server on stdio
 """
 
 from __future__ import annotations
@@ -10,12 +13,13 @@ import argparse
 import json
 import logging
 import sys
+from pathlib import Path
 
 import anthropic
 import anyio
 
 from .agent import Agent
-from .config import load_config
+from .config import default_config_path, load_config
 from .mcp_hub import McpHub
 
 HELP = "commands: /tools  /reset  /yolo (stop asking for approval this session)  /quit"
@@ -109,17 +113,42 @@ async def run_tools(config_path: str) -> None:
         print_tools(hub)
 
 
+USAGE = __doc__
+
+
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="python -m robot_app")
-    p.add_argument("command", nargs="?", default="chat", choices=["chat", "tools"])
-    p.add_argument("--config", default="config.json")
+    argv = sys.argv[1:] if argv is None else argv
+    cmd, rest = (argv[0], argv[1:]) if argv and not argv[0].startswith("-") else ("brain", argv)
+
+    if cmd == "companion":
+        from .companion import main as companion_main
+        return companion_main(rest)
+    if cmd == "mcp":
+        if rest[:1] == ["home_assistant"]:
+            from .builtin.home_assistant import main as ha_main
+            return ha_main(rest[1:])
+        raise SystemExit("usage: python -m robot_app mcp home_assistant")
+    if cmd not in ("brain", "chat", "tools"):
+        raise SystemExit(USAGE)
+
+    p = argparse.ArgumentParser(prog=f"python -m robot_app {cmd}")
+    p.add_argument("--config", default=None, help="settings file (default: ./config.json or the app folder)")
+    if cmd == "brain":
+        p.add_argument("--port", type=int, default=8790)
+        p.add_argument("--local", action="store_true", help="only this computer can open the chat page")
+        p.add_argument("--open", action="store_true", help="open the chat page in the browser")
     p.add_argument("-v", "--verbose", action="store_true")
-    args = p.parse_args(argv)
+    args = p.parse_args(rest)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
-    runner = run_chat if args.command == "chat" else run_tools
+    config_path = Path(args.config) if args.config else default_config_path()
+
+    if cmd == "brain":
+        from .web import run
+        return run(config_path, port=args.port, local_only=args.local, open_browser=args.open)
+    runner = run_chat if cmd == "chat" else run_tools
     try:
-        anyio.run(runner, args.config)
+        anyio.run(runner, str(config_path))
     except FileNotFoundError as e:
         print(f"config file not found: {e.filename}. Copy config.example.json to config.json first.")
         sys.exit(1)

@@ -20,7 +20,7 @@ class LinkError(RuntimeError):
 class ServoLink:
     """Common interface for the real serial link and the simulator."""
 
-    def command(self, line: str) -> str:  # pragma: no cover - interface
+    def command(self, line: str, timeout: float = 1.0) -> str:  # pragma: no cover - interface
         raise NotImplementedError
 
     def ping(self) -> str:
@@ -51,11 +51,11 @@ class SerialLink(ServoLink):
         time.sleep(0.2)
         self._ser.reset_input_buffer()
 
-    def command(self, line: str) -> str:
+    def command(self, line: str, timeout: float = 1.0) -> str:
         with self._lock:
             self._ser.write((line.strip() + "\n").encode("ascii"))
             self._ser.flush()
-            deadline = time.monotonic() + 1.0
+            deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 raw = self._ser.readline()
                 if not raw:
@@ -86,7 +86,7 @@ class SimLink(ServoLink):
         self.positions = list(self.HOME)
         self._lock = threading.Lock()
 
-    def command(self, line: str) -> str:
+    def command(self, line: str, timeout: float = 1.0) -> str:
         parts = line.split()
         if not parts:
             raise LinkError("empty command")
@@ -111,6 +111,13 @@ class SimLink(ServoLink):
                 return "OK RELAX"
             if cmd == "GET":
                 return "OK " + " ".join(f"{p:.1f}" for p in self.positions)
+            if cmd == "IRLEARN":
+                # a short fake NEC-like frame
+                timings = [9000, 4500] + [560, 560, 560, 1690] * 16 + [560]
+                return f"OK IR {len(timings)} " + ",".join(map(str, timings))
+            if cmd == "IRSEND":
+                self.last_ir = parts[2] if len(parts) > 2 else ""
+                return f"OK IRSEND {len(self.last_ir.split(','))}"
         raise LinkError(f"ERR unknown command {cmd}")
 
     def _set(self, sid: int, deg: float) -> None:

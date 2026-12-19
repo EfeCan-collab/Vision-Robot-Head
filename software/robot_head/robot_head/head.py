@@ -23,15 +23,25 @@ from .link import ServoLink
 log = logging.getLogger(__name__)
 
 EXPRESSIONS: dict[str, dict] = {
+    # What this head can show: eye direction, upper/lower lid openness and jaw.
     # lids are (upper, lower) openness, gaze is (x, y)
     "neutral": {"lids": (1.0, 1.0), "gaze": (0.0, 0.0), "jaw": 0.0},
     "happy": {"lids": (0.85, 0.55), "gaze": (0.0, 0.1), "jaw": 0.3},
+    "excited": {"lids": (1.0, 0.8), "gaze": (0.0, 0.3), "jaw": 0.6},
     "surprised": {"lids": (1.0, 1.0), "gaze": (0.0, 0.2), "jaw": 0.8},
-    "sleepy": {"lids": (0.35, 0.8), "gaze": (0.0, -0.4), "jaw": 0.0},
-    "suspicious": {"lids": (0.45, 0.45), "gaze": (0.5, 0.0), "jaw": 0.0},
-    "sad": {"lids": (0.6, 1.0), "gaze": (0.0, -0.6), "jaw": 0.0},
+    "curious": {"lids": (1.0, 0.85), "gaze": (0.3, 0.2), "jaw": 0.1},
     "thinking": {"lids": (0.8, 0.9), "gaze": (-0.6, 0.6), "jaw": 0.0},
+    "confused": {"lids": (0.7, 0.9), "gaze": (0.4, 0.3), "jaw": 0.15},
+    "sleepy": {"lids": (0.35, 0.8), "gaze": (0.0, -0.4), "jaw": 0.0},
+    "bored": {"lids": (0.55, 0.9), "gaze": (-0.4, -0.2), "jaw": 0.0},
+    "suspicious": {"lids": (0.45, 0.45), "gaze": (0.5, 0.0), "jaw": 0.0},
+    "angry": {"lids": (0.5, 0.7), "gaze": (0.0, -0.1), "jaw": 0.0},
+    "sad": {"lids": (0.6, 1.0), "gaze": (0.0, -0.6), "jaw": 0.0},
+    "shy": {"lids": (0.7, 0.8), "gaze": (-0.5, -0.5), "jaw": 0.0},
+    "scared": {"lids": (1.0, 1.0), "gaze": (-0.3, 0.0), "jaw": 0.4},
 }
+
+GESTURES = ["wink_left", "wink_right", "eye_roll", "look_around", "shake_no", "laugh", "double_blink", "nod_eyes"]
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
@@ -120,15 +130,67 @@ class Head:
             self.link.move({sid: deg}, ms)
             self.state.jaw = _clamp(openness, 0, 1)
 
-    def expression(self, name: str, ms: int = 300) -> None:
+    def expression(self, name: str, intensity: float = 1.0, ms: int = 300) -> None:
+        """Blend from neutral toward an expression. intensity 0 = neutral, 1 = full."""
         if name not in EXPRESSIONS:
             raise ValueError(f"unknown expression {name!r}; choose from {', '.join(EXPRESSIONS)}")
-        e = EXPRESSIONS[name]
-        self.pause_idle(2.0)
-        self.look(*e["gaze"], ms=ms)
-        self.set_lids(*e["lids"], ms=ms)
-        self.set_jaw(e["jaw"], ms=ms)
+        k = _clamp(intensity, 0.0, 1.0)
+        e, n = EXPRESSIONS[name], EXPRESSIONS["neutral"]
+
+        def mix(a, b):
+            return a + (b - a) * k
+
+        self.pause_idle(3.0)
+        self.look(mix(n["gaze"][0], e["gaze"][0]), mix(n["gaze"][1], e["gaze"][1]), ms=ms)
+        self.set_lids(mix(n["lids"][0], e["lids"][0]), mix(n["lids"][1], e["lids"][1]), ms=ms)
+        self.set_jaw(mix(n["jaw"], e["jaw"]), ms=ms)
         self.state.expression = name
+
+    def _wink(self, side: str) -> None:
+        c_up, c_low = f"{side}_lid_up", f"{side}_lid_low"
+        u, lo = self.state.lids
+        self.link.move(dict([self._open(c_up, 0.0), self._open(c_low, 0.0)]), 90)
+        time.sleep(0.35)
+        self.link.move(dict([self._open(c_up, u), self._open(c_low, lo)]), 120)
+
+    def gesture(self, name: str) -> None:
+        """Short animations built from the eyes, lids and jaw."""
+        self.pause_idle(4.0)
+        gx, gy = self.state.gaze
+        if name == "wink_left":
+            self._wink("left")
+        elif name == "wink_right":
+            self._wink("right")
+        elif name == "double_blink":
+            self.blink(2)
+        elif name == "eye_roll":
+            for x, y in ((-0.7, 0.3), (0.0, 0.9), (0.7, 0.3), (0.0, -0.2)):
+                self.look(x, y, ms=160)
+                time.sleep(0.17)
+            self.look(gx, gy, ms=200)
+        elif name == "look_around":
+            for x, y in ((-0.8, 0.0), (0.8, 0.1), (0.0, 0.0)):
+                self.look(x, y, ms=350)
+                time.sleep(0.6)
+        elif name == "shake_no":
+            for x in (-0.5, 0.5, -0.5, 0.5, 0.0):
+                self.look(x, gy, ms=120)
+                time.sleep(0.14)
+        elif name == "nod_eyes":
+            for y in (-0.5, 0.3, -0.5, 0.0):
+                self.look(gx, y, ms=140)
+                time.sleep(0.16)
+        elif name == "laugh":
+            self.set_lids(0.6, 0.4, ms=120)
+            for _ in range(4):
+                self.set_jaw(0.9, ms=80)
+                time.sleep(0.12)
+                self.set_jaw(0.3, ms=80)
+                time.sleep(0.12)
+            self.set_jaw(0.0, ms=150)
+            self.set_lids(1.0, 1.0, ms=200)
+        else:
+            raise ValueError(f"unknown gesture {name!r}; choose from {', '.join(GESTURES)}")
 
     def home(self) -> None:
         with self._lock:

@@ -1,212 +1,209 @@
-# Vision Robot Head: software baseline
+# Vision Robot Head: software
 
-Three parts work together. Claude runs on your Windows PC with your API key,
-the Raspberry Pi exposes the robot as an MCP server, and the ESP32 moves the
-servos.
+The robot is a talking, emotional companion. Its **brain runs on the robot's
+own Raspberry Pi**, so it's always on and needs no extra server. Claude does
+the thinking in the cloud with your API key. You talk to it out loud, or
+through a chat page on your phone or laptop. Your **laptop can connect
+whenever you like** and lend the robot its MCP tools (files, calendar, notes
+and so on). It asks you before running anything.
 
 ```
- Windows PC                                   Robot head
- ┌──────────────────────────────┐   Wi-Fi    ┌──────────────────────────┐  UART   ┌──────────────────────┐
- │ robot_app                    │  MCP/HTTP  │ Pi Zero 2 W  robot_head  │ 115200  │ ESP32-S3  firmware   │
- │  · Claude API (your key)     │◄──────────►│  · MCP server :8765      │◄───────►│  · hard servo limits │
- │  · your MCP servers (stdio,  │            │  · camera (rpicam-still) │ pins    │  · smooth motion     │
- │    run on this PC) + remote  │            │  · voice + jaw sync      │ 8/10 →  │  · PCA9685 0x40/0x41 │
- │  · asks before PC tools run  │            │  · idle blinking         │ GPIO6/5 │    9 servos          │
- └──────────────────────────────┘            └──────────────────────────┘         └──────────────────────┘
+                    ┌────────────────── Raspberry Pi Zero 2 W (in the head) ───────────────────┐
+  you talk ───────► │ microphone → Vosk (offline speech-to-text) ─┐                            │
+                    │                                             ▼                            │
+  phone/laptop ───► │ chat page :8790 ──────────────────► BRAIN (robot_app)  ◄──► Claude API   │
+  browser           │                                     · conversation loop   (your key,     │
+                    │                                     · MCP servers on Pi    Haiku 5.5     │
+  laptop companion ►│ /companion (Wi-Fi or Tailscale) ──► · laptop's MCP tools   by default)   │
+  (lends its MCPs)  │                                             │ MCP                        │
+                    │ ROBOT SERVER (robot_head) ◄─────────────────┘                            │
+                    │ eyes · lids · jaw · camera · Piper voice · alarms · (IR remote)          │
+                    └───────────────┬──────────────────────────────────────────────────────────┘
+                                    │ UART
+                        ESP32-S3 firmware → 2× PCA9685 → 9 servos (hard limits, smooth motion)
 ```
 
-**Why this design.** The robot is just another MCP server. The PC app
-connects to it the same way it connects to your other MCP servers (filesystem,
-browser, home automation and so on), so Claude can mix them freely. Your MCP
-servers run on the PC, where your files and programs are. The Pi Zero 2 W
-stays light: it doesn't run the AI, it only drives hardware. Any MCP client,
-such as Claude Desktop or Claude Code, can also control the robot directly.
+## What it costs
+
+| | |
+|---|---|
+| Claude API | **Haiku 5.5 is the default**: roughly $0.001–0.003 per exchange, about $1–3/month of normal use (estimate). The chat page shows a running cost estimate. You can switch to Sonnet or Opus in Settings. |
+| Speech recognition (Vosk), voice (Piper / espeak), alarms | Free, run on the Pi |
+| Remote access (Tailscale) | Free personal plan |
+| Brain server | Free, runs on the Pi you already have |
+
+## Parts
 
 | Folder | Runs on | What it does |
 |---|---|---|
-| `firmware/esp32_servo/` | ESP32-S3 | Text protocol over UART, drives both PCA9685s, enforces limits (jaw 0 to 15°) |
-| `robot_head/` | Raspberry Pi | MCP server with tools: `look`, `set_eyelids`, `blink`, `set_jaw`, `set_expression`, `speak`, `capture_image`, `set_idle_motion`, `head_status`, `go_home`. Also has a calibration tool. |
-| `robot_app/` | Windows PC | Terminal chat with Claude. Loads MCP servers from `config.json` (same format as Claude Desktop). |
-
-You can run everything on your PC with no hardware at all (simulator mode,
-step 0 below).
+| `firmware/esp32_servo/` | ESP32-S3 | Servo control over UART with hard limits (jaw 0 to 15°). Optional IR LED and receiver for TV/AC remote. |
+| `robot_head/` | Pi | Robot MCP server: `speak` (with emotion), `set_expression` (14 emotions with intensity), `gesture` (wink, eye roll, laugh…), `look`, `set_eyelids`, `blink`, `set_jaw`, `capture_image`, alarms, timers and reminders. Also the microphone listener and the calibration tool. |
+| `robot_app/` | Pi (brain) and laptop (companion) | `brain`: Claude loop plus chat page. `companion`: lends the laptop's MCP servers to the brain. |
+| `install_pi.sh` | Pi | One-command install of everything as boot services |
+| `tests/` | anywhere | End-to-end tests with a simulated robot and a fake Claude API |
 
 ---
 
-## 0. Try it on your PC first (no hardware)
+## 1. Set up the Pi (one command)
 
-You need Python 3.10 or newer (python.org, tick "Add to PATH"). In PowerShell:
-
-```powershell
-cd software
-py -m venv .venv
-.venv\Scripts\activate
-pip install -e .\robot_head -e .\robot_app
-
-# terminal 1: fake robot
-python -m robot_head serve --sim --host 127.0.0.1 --no-auth
-
-# terminal 2: the app
-cd robot_app
-copy config.example.json config.json   # then set robot.url to http://127.0.0.1:8765/mcp
-$env:ANTHROPIC_API_KEY = "sk-ant-..."  # from console.anthropic.com → API keys
-python -m robot_app chat
-```
-
-Ask something like *"look to your left, blink twice and tell me what you
-see"*. You'll see each tool call printed. In simulator mode the camera returns
-a test image and speech is only timed, not played.
-
-`python -m robot_app tools` lists every connected server and its tools
-without calling Claude. `python tests/test_sim_e2e.py` runs an automatic
-end-to-end check (simulated robot, mocked Claude replies, no API key needed).
-
-## 1. ESP32-S3 firmware
-
-1. Install the Arduino IDE 2, then add the ESP32 boards (Boards Manager:
-   *esp32 by Espressif*, version 3.x).
-2. Library Manager: install **Adafruit PWM Servo Driver Library**.
-3. Open `firmware/esp32_servo/esp32_servo.ino`, select **ESP32S3 Dev Module**
-   and upload.
-4. Open the Serial Monitor at 115200. You should see `PCA9685 0x40: found` and
-   `0x41: found`. If one is MISSING, check SDA GPIO8 / SCL GPIO9 and the A0
-   jumper on board #2.
-
-The servos stay limp after boot until the Pi sends `HOME` or a move. Eye and
-lid angles are limited to 60 to 120° and the jaw to 0 to 15°. Only widen
-`SERVOS[]` in the sketch after the mechanical test in the assembly guide.
-If you do, also update `FIRMWARE_LIMITS` in `robot_head/robot_head/link.py`.
-
-## 2. Raspberry Pi Zero 2 W
-
-Use **Raspberry Pi OS Lite (64-bit, Bookworm)**. In Raspberry Pi Imager, set
-the hostname to `robothead`, turn on SSH and enter your Wi-Fi.
+Flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager. In the
+settings, set hostname `robothead`, your Wi-Fi, and enable SSH. Then SSH in
+and run:
 
 ```bash
-# UART on pins 8/10 for the ESP32, without the login console on it
-sudo raspi-config nonint do_serial_hw 0
-sudo raspi-config nonint do_serial_cons 1
-# I2S audio: MAX98357A amps + INMP441 mic (see the assembly guide, page 17)
-echo "dtoverlay=googlevoicehat-soundcard" | sudo tee -a /boot/firmware/config.txt
-sudo apt install -y python3-venv espeak-ng alsa-utils rpicam-apps git
-sudo reboot
+curl -fsSL https://raw.githubusercontent.com/EfeCan-collab/Vision-Robot-Head/main/software/install_pi.sh | bash
+# Turkish speech recognition and voice instead of English:
+curl -fsSL https://raw.githubusercontent.com/EfeCan-collab/Vision-Robot-Head/main/software/install_pi.sh | ROBOT_LANG=tr bash
 ```
 
-Then:
+It installs the robot server and the brain as services, downloads the speech
+model and the voice, and prints:
+
+* the **chat page link** (`http://<pi-ip>:8790/?k=<key>`). Open it, go to
+  **Settings**, and paste your Claude API key (from console.anthropic.com →
+  API keys).
+* the **app key** the laptop companion needs.
+
+Reboot once after the first install.
+
+## 2. Flash the ESP32
+
+Easiest: download `esp32_servo_merged.bin` from the repo's **Releases** page.
+Then open https://espressif.github.io/esptool-js/ in Chrome or Edge, connect
+the ESP32-S3 by USB, and flash the file at address `0x0`.
+
+Or build it yourself in the Arduino IDE 2: add *esp32 by Espressif* (3.x)
+in Boards Manager, install *Adafruit PWM Servo Driver Library*, open
+`firmware/esp32_servo/esp32_servo.ino`, choose **ESP32S3 Dev Module** and
+upload. Either way, the Serial Monitor at 115200 should say
+`PCA9685 0x40: found` and `0x41: found`.
+
+## 3. Calibrate the servos (before the face shells go on)
 
 ```bash
-git clone https://github.com/EfeCan-collab/Vision-Robot-Head.git
-cd Vision-Robot-Head/software
-python3 -m venv .venv && . .venv/bin/activate
-pip install -e ./robot_head
-
-rpicam-still -o test.jpg        # camera check
-espeak-ng "hello"               # speaker check
-
-python -m robot_head calibrate  # step 3
-python -m robot_head serve      # prints the robot token on first start
+sudo systemctl stop robot-head
+cd ~/robothead && venv/bin/python -m robot_head calibrate
+sudo systemctl start robot-head
 ```
 
-Put the printed token in the PC's `config.json` (`robot.token`, or set the
-`ROBOT_TOKEN` environment variable and leave `"${ROBOT_TOKEN}"` in the file).
-It's also saved in `robot_token.txt`. Without the token, anyone on your Wi-Fi
-could move the robot.
+In the calibration tool: `sel left_eye_x` → nudge with `++ -- + -` →
+`set center` / `set min` / `set max` (for lids and jaw: `set open` /
+`set closed`) → `test` → `save`. If "look right" moves an eye left, flip
+`invert` for that joint.
 
-To start it at boot, use this unit (fix the paths if your user isn't `pi`):
+## 4. Talk to it
 
-```ini
-# /etc/systemd/system/robot-head.service
-[Unit]
-Description=Robot head MCP server
-After=network-online.target
+* **By voice:** say the wake word, for example *"Robot, what's on my calendar
+  today?"*. For about 20 seconds after it answers you can keep talking
+  without the wake word. Change the word with `--wake-word` in
+  `/etc/systemd/system/robot-head.service`.
+* **By chat:** open the chat page on any phone or laptop on your Wi-Fi.
 
-[Service]
-User=pi
-WorkingDirectory=/home/pi/Vision-Robot-Head/software/robot_head
-ExecStart=/home/pi/Vision-Robot-Head/software/.venv/bin/python -m robot_head serve
-Restart=on-failure
+It answers out loud, in the language you use, with expressions and gestures
+that match what it says.
 
-[Install]
-WantedBy=multi-user.target
-```
+## 5. Connect your laptop (lend it your MCP tools)
 
-`sudo systemctl enable --now robot-head`
+Download `RobotHeadCompanion.exe` from **Releases** and run it. The first
+time, it asks for the robot address (`robothead.local` or the Pi's IP) and
+the app key, then remembers them.
 
-## 3. Calibration (do this before the face shells go on)
+It uses the MCP servers from `%APPDATA%\RobotHead\companion.json`. If that
+file doesn't exist, it falls back to Claude Desktop's list. The format is
+the same as Claude Desktop's:
 
-`calibration.default.json` only has guesses for which way each servo turns.
-Run `python -m robot_head calibrate` on the Pi and, for each joint:
-
-```
-sel left_eye_x      select a joint (list shows all of them)
-++ / -- / + / -     nudge 5° or 1°
-set center          store the current angle (center/min/max for eyes, open/closed for lids and jaw)
-test                sweep between stored values
-save                write calibration.json
-```
-
-For the eyes, set `min`/`max` at the point just before the linkage binds. If
-"look right" moves an eye left, flip `invert` for that joint. The server
-reads `calibration.json` from the folder it's started in.
-
-## 4. PC app configuration
-
-`robot_app/config.json`:
-
-```jsonc
+```json
 {
-  "model": "claude-opus-5-5",       // any Claude model id
-  "effort": "medium",               // low | medium | high | xhigh | max
-  "robot": { "url": "http://robothead.local:8765/mcp", "token": "${ROBOT_TOKEN}" },
-  "mcpServers": {                   // same format as Claude Desktop's config
-    "filesystem": {
-      "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\YOU\\Documents\\robot"],
-      "require_approval": true      // default for PC servers: ask before each call
-    }
+  "mcpServers": {
+    "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\YOU\\Documents"]},
+    "google-calendar": {"command": "npx", "args": ["@cocal/google-calendar-mcp"],
+                        "env": {"GOOGLE_OAUTH_CREDENTIALS": "C:\\Users\\YOU\\gcp-oauth.keys.json"}}
   }
 }
 ```
 
-* **API key:** set `ANTHROPIC_API_KEY`. Putting `api_key` in the file also
-  works, but don't commit that file.
-* **Local MCP servers** (`command`) are started by the app on your PC. Remote
-  ones use `url` plus optional `headers`. `${VAR}` is replaced from
-  environment variables, and `"disabled": true` skips a server.
-* **Approvals:** tools from PC servers ask `[y]es / [n]o / [a]lways` before
-  they run. Robot tools run without asking. In chat, `/yolo` turns off asking
-  until restart, `/reset` clears the conversation and `/tools` lists tools.
-* If `robothead.local` doesn't resolve on Windows, use the Pi's IP address.
+While it's open, the robot can use those tools. Each call shows up in the
+companion window and waits for **y / n / a** (always). Close the window and
+the robot loses those tools until next time. Running from source works too:
+`python -m robot_app companion --robot robothead.local --key <app key>`.
 
-The app uses adaptive thinking, prompt caching (tools and system prompt are
-cached between calls) and server-side model fallback if a request is declined.
+**Away from home?** Install [Tailscale](https://tailscale.com) (free) on the
+Pi (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`)
+and on your laptop or phone. Then use the Pi's Tailscale name instead of
+`robothead.local`. No port forwarding, and the traffic is encrypted.
+
+### MCP servers on the robot itself
+
+Servers that should work even when the laptop is off, such as remote MCP
+servers with a URL, go in the chat page's **Settings → MCP servers**.
+Laptop programs belong in the companion.
+
+## Security notes
+
+* Every page and connection needs the app key. Treat it like a password.
+  Anyone with it can talk to your robot. Delete
+  `~/.config/robothead/app_key.txt` and restart `robot-brain` to make a new one.
+* On your home Wi-Fi the chat page is plain HTTP. Use Tailscale whenever
+  you're on a network you don't trust.
+* The robot server only listens on the Pi itself (`127.0.0.1`), and the
+  brain talks to it with a separate token.
+* Laptop tools always ask on the laptop unless you start the companion with
+  `--yes`.
+
+## Try it all on a PC without hardware
+
+```bash
+cd software
+python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -e ./robot_head -e ./robot_app
+
+python -m robot_head serve --sim --no-auth --host 127.0.0.1     # terminal 1: fake robot
+python -m robot_app brain --local --open --config config.json   # terminal 2: brain + chat page
+```
+
+`config.json` for that test: `{"robot": {"url": "http://127.0.0.1:8765/mcp"}}`.
+Then add your API key in Settings.
+
+Automatic tests (no API key needed):
+
+```bash
+python tests/test_sim_e2e.py      # robot tools through the agent loop
+python tests/test_brain_e2e.py    # brain + robot + laptop companion + voice, with a fake Claude API
+```
+
+## Making a release
+
+Push a tag (`git tag v0.2.0 && git push --tags`). GitHub Actions builds
+`RobotHeadCompanion.exe` and the firmware `.bin` and attaches them to a
+Release (`.github/workflows/release.yml`).
 
 ## Serial protocol (Pi ↔ ESP32)
-
-One line per command, reply `OK …` or `ERR …`:
 
 | Command | Meaning |
 |---|---|
 | `PING` | `OK PONG pca1=1 pca2=1` |
-| `S <id> <deg> [ms]` | move one servo |
-| `M <ms> <id>:<deg> …` | move several together, eased over `ms` |
-| `HOME [ms]` | eyes and lids 90°, jaw 0° |
-| `RELAX` | pulses off (servos limp) |
-| `GET` / `LIMITS` | current angles / hard limits |
+| `S <id> <deg> [ms]` / `M <ms> <id>:<deg> …` | move one / several servos (eased) |
+| `HOME [ms]`, `RELAX`, `GET`, `LIMITS` | rest pose, limp, angles, hard limits |
+| `IRLEARN [ms]` / `IRSEND <khz> <t1,t2,…>` | learn / send a remote-control signal |
 
-Servo ids: 0 jaw (PCA#1 ch0), 1 to 8 = PCA#2 ch0 to 7 in the order of the
-channel table in the assembly guide (L eye up/down, L eye left/right, L upper
-lid, L lower lid, then the same for the right eye).
+Servo ids: 0 jaw (PCA#1 ch0), 1 to 8 = PCA#2 ch0 to 7 (L eye up/down, L eye
+left/right, L upper lid, L lower lid, then the same for the right eye).
 
-## Not in this baseline yet
+## Optional extras already in the code
 
-* **Voice input.** Typing only for now. Next step: record on the INMP441 or a
-  PC mic and transcribe locally (for example faster-whisper) before sending to
-  Claude.
-* **A desktop window.** The `Agent` class reports events through a small UI
-  interface (`AgentUI`), so a GUI or web page can replace the terminal without
-  touching the loop.
-* **Stewart neck.** Its controller isn't wired in. It could be added as
-  another set of tools on the robot server.
-* **Long sessions.** Camera images stay in the conversation. Use `/reset`
-  now and then. Trimming old images automatically is a good next step.
+* **TV/AC universal remote** (about $2 of parts, wiring in the firmware
+  header). Start the robot server with `--ir`, then ask the robot to *"learn
+  my TV power button"*.
+* **Home Assistant**: add `"home_assistant": {"url": "...", "token": "..."}`
+  to the brain's config to control everything Home Assistant knows about.
+
+## Known limits
+
+* Piper on a Pi Zero 2 W takes about a second before each sentence. The
+  Turkish voice is a "medium" model and is slower than the English "low"
+  one. Use `--piper-model` with another voice, or remove that option to fall
+  back to the instant (but robotic) espeak voice.
+* Vosk's small models are fast but less accurate than cloud speech
+  recognition. Speak clearly, near the head.
+* Camera images stay in the conversation, which raises cost over long chats.
+  Press **New chat** now and then.

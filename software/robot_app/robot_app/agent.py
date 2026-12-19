@@ -20,6 +20,17 @@ log = logging.getLogger(__name__)
 
 MAX_STEPS_PER_TURN = 30
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Models that support server-side fallback when a safety classifier declines.
+# (Haiku doesn't; for it we just report the refusal.)
+FALLBACK_MODELS = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-opus-5")
+
+# Shown in the app's model picker. USD per million tokens: input, output, cache read.
+# Used only for the app's running cost estimate; check the Claude Console for real billing.
+MODELS = [
+    {"id": "claude-haiku-5-5", "label": "Haiku 5.5 (cheapest, ~$1-3/month)", "price": [0.10, 0.50, 0.01]},
+    {"id": "claude-sonnet-5-5", "label": "Sonnet 5.5 (smarter)", "price": [2.0, 10.0, 0.10]},
+    {"id": "claude-opus-5-5", "label": "Opus 5.5 (smartest)", "price": [4.0, 20.0, 0.20]},
+]
 
 
 class AgentUI(Protocol):
@@ -39,16 +50,37 @@ class Agent:
         self.client = client or (AsyncAnthropic(api_key=cfg.api_key) if cfg.api_key else AsyncAnthropic())
         self.messages: list[dict[str, Any]] = []
         self.always_allowed: set[str] = set()
+        self.usage = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "cost_usd": 0.0}
         notes = hub.server_notes()
         self.system = cfg.system_prompt + ("\n\n" + notes if notes else "")
 
     def reset(self) -> None:
         self.messages.clear()
 
+    def _count(self, response) -> None:
+        """Running token and cost estimate for this session (cache writes at 125% of input)."""
+        u = response.usage
+        price = next((m["price"] for m in MODELS if self.cfg.model.startswith(m["id"])), None)
+        inp, out = u.input_tokens or 0, u.output_tokens or 0
+        cr = getattr(u, "cache_read_input_tokens", 0) or 0
+        cw = getattr(u, "cache_creation_input_tokens", 0) or 0
+        self.usage["input"] += inp
+        self.usage["output"] += out
+        self.usage["cache_read"] += cr
+        self.usage["cache_write"] += cw
+        if price:
+            pin, pout, pcache = price
+            self.usage["cost_usd"] += (inp * pin + cr * pcache + cw * pin * 1.25 + out * pout) / 1e6
+
     async def send(self, user_text: str) -> None:
         """Runs one user turn to completion, calling tools as Claude asks."""
         turn_start = len(self.messages)
         self.messages.append({"role": "user", "content": user_text})
+
+        extra = {}
+        if self.cfg.model.startswith(FALLBACK_MODELS):
+            # retry on a substitute model if a safety classifier declines
+            extra = {"betas": [FALLBACK_BETA], "fallbacks": "default"}
 
         for _ in range(MAX_STEPS_PER_TURN):
             response = await self.client.beta.messages.create(
@@ -60,9 +92,9 @@ class Agent:
                 thinking={"type": "adaptive"},
                 output_config={"effort": self.cfg.effort},
                 cache_control={"type": "ephemeral"},  # caches tools + system + history between calls
-                betas=[FALLBACK_BETA],
-                fallbacks="default",  # retry on a substitute model if a safety classifier declines
+                **extra,
             )
+            self._count(response)
 
             if response.stop_reason == "refusal":
                 # Drop the declined turn so the conversation stays usable.
