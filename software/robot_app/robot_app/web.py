@@ -1,0 +1,421 @@
+"""The robot's brain server: Claude conversation loop, MCP connections, a chat
+page for any phone/laptop browser, the endpoint laptop companions connect to,
+and the endpoint the robot's microphone sends what it heard to.
+
+Run on the Pi:      python -m robot_app brain
+Run on a PC:        python -m robot_app brain --local   (only this PC can open it)
+
+Every request needs the app key (in the URL as ?k=..., or the X-App-Key header).
+It's created on first start and saved next to the settings file.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import secrets
+import socket
+import webbrowser
+from importlib import resources
+from pathlib import Path
+
+import anthropic
+import uvicorn
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, Response
+from starlette.routing import Route, WebSocketRoute
+from starlette.websockets import WebSocket, WebSocketDisconnect
+
+from .agent import MODELS, Agent
+from .brain_extras import Announcer, Pairing, proxy_robot_mcp
+from .companion_link import CompanionConnection, attach, detach
+from .config import load_config, read_raw, write_raw
+from .mcp_hub import McpHub
+
+log = logging.getLogger(__name__)
+
+SECRET_FIELDS = [("api_key",), ("robot", "token"), ("home_assistant", "token")]
+MASK = "••••••••"
+
+
+def _get(d: dict, path: tuple):
+    for k in path:
+        if not isinstance(d, dict):
+            return None
+        d = d.get(k)
+    return d
+
+
+def _set(d: dict, path: tuple, value) -> None:
+    for k in path[:-1]:
+        d = d.setdefault(k, {})
+    d[path[-1]] = value
+
+
+class WebUI:
+    """AgentUI that forwards events to every open browser tab."""
+
+    def __init__(self) -> None:
+        self.sockets: set[WebSocket] = set()
+        self.pending: dict[str, asyncio.Future] = {}
+        self.agent: Agent | None = None
+        self.history: list[dict] = []  # replayed to tabs that connect later
+
+    async def _send(self, event: dict, keep: bool = True) -> None:
+        if keep and event["type"] in ("user", "text", "tool_call", "tool_result", "notice"):
+            self.history = (self.history + [event])[-300:]
+        for ws in list(self.sockets):
+            try:
+                await ws.send_json(event)
+            except Exception:
+                self.sockets.discard(ws)
+
+    def _fire(self, event: dict) -> None:
+        asyncio.get_running_loop().create_task(self._send(event))
+
+    # AgentUI protocol
+    def text(self, text: str) -> None:
+        self._fire({"type": "text", "text": text})
+
+    def tool_call(self, server: str, name: str, args: dict) -> None:
+        self._fire({"type": "tool_call", "server": server, "name": name, "args": args})
+
+    def tool_result(self, name: str, ok: bool, summary: str) -> None:
+        self._fire({"type": "tool_result", "name": name, "ok": ok, "summary": summary})
+
+    def notice(self, text: str) -> None:
+        self._fire({"type": "notice", "text": text})
+
+    async def approve(self, server: str, name: str, args: dict) -> bool:
+        rid = secrets.token_hex(6)
+        fut = asyncio.get_running_loop().create_future()
+        self.pending[rid] = fut
+        await self._send({"type": "approve", "id": rid, "server": server, "name": name, "args": args}, keep=False)
+        try:
+            answer = await asyncio.wait_for(fut, timeout=600)
+        except asyncio.TimeoutError:
+            answer = "no"
+        finally:
+            self.pending.pop(rid, None)
+        await self._send({"type": "approved", "id": rid, "answer": answer}, keep=False)
+        if answer == "always" and self.agent:
+            self.agent.always_allowed.add(name)
+        return answer in ("yes", "always")
+
+
+class Session:
+    """Owns the MCP connections and the conversation. Runs as one long task so the
+    MCP clients are opened and closed in the same task (required by anyio)."""
+
+    def __init__(self, config_path: Path, ui: WebUI):
+        self.config_path = config_path
+        self.ui = ui
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.status: dict = {"state": "starting", "servers": {}, "tools": [], "models": MODELS}
+        self.hub: McpHub | None = None
+        self.agent: Agent | None = None
+        self.companions: dict[str, tuple[CompanionConnection, list[dict]]] = {}
+
+    async def refresh_tools(self) -> None:
+        hub = self.hub
+        if hub is None:
+            return
+        tools = [{"name": t.name, "server": t.server, "asks": t.require_approval}
+                 for t in sorted(hub.tools.values(), key=lambda t: (t.server, t.name))]
+        await self.set_status(servers=dict(hub.status), tools=tools)
+
+    async def add_companion(self, conn: CompanionConnection, specs: list[dict]) -> list[str]:
+        old = self.companions.get(conn.name)
+        if old and self.hub:
+            detach(self.hub, old[0])
+        self.companions[conn.name] = (conn, specs)
+        added = attach(self.hub, conn, specs) if self.hub else []
+        await self.refresh_tools()
+        self.ui.notice(f"{conn.name} connected with {len(added)} tools")
+        return added
+
+    async def remove_companion(self, conn: CompanionConnection) -> None:
+        current = self.companions.get(conn.name)
+        if current and current[0] is conn:
+            del self.companions[conn.name]
+            if self.hub:
+                detach(self.hub, conn)
+            await self.refresh_tools()
+            self.ui.notice(f"{conn.name} disconnected")
+
+    async def set_status(self, **kw) -> None:
+        self.status.update(kw)
+        await self.ui._send({"type": "status", **self.status}, keep=False)
+
+    async def run(self) -> None:
+        while True:
+            try:
+                cfg = load_config(self.config_path, must_exist=False)
+            except Exception as e:
+                await self.set_status(state="error", error=f"config.json problem: {e}")
+                await self._wait_for_reload()
+                continue
+            await self.set_status(state="connecting", error=None, model=cfg.model)
+            async with McpHub(cfg.servers) as hub:
+                self.hub = hub
+                for conn, specs in self.companions.values():
+                    attach(hub, conn, specs)
+                try:
+                    agent = Agent(cfg, hub, self.ui)
+                except anthropic.AnthropicError as e:
+                    agent = None
+                    await self.set_status(error=f"Claude client: {e}")
+                self.ui.agent = self.agent = agent
+                needs_setup = not (cfg.api_key or _env_key())
+                await self.set_status(state="ready", needs_setup=needs_setup, model=cfg.model)
+                await self.refresh_tools()
+                try:
+                    if not await self._serve(agent):
+                        return
+                finally:
+                    self.hub = None
+
+    async def _serve(self, agent: Agent | None) -> bool:
+        """Handles chat until a reload is requested. Returns False to stop for good."""
+        while True:
+            kind, payload = await self.queue.get()
+            if kind == "reload":
+                return True
+            if kind == "stop":
+                return False
+            if kind == "reset" and agent:
+                agent.reset()
+                self.ui.history.clear()
+                await self.ui._send({"type": "cleared"}, keep=False)
+            if kind in ("chat", "voice"):
+                await self.ui._send({"type": "user", "text": payload, "voice": kind == "voice"})
+                if agent is None or self.status.get("needs_setup"):
+                    self.ui.notice("Add your Claude API key in Settings first (console.anthropic.com → API keys).")
+                    continue
+                await self.set_status(busy=True)
+                try:
+                    # Tell Claude when the words were heard by the microphone, so it answers out loud.
+                    await agent.send(f"(heard through your microphone) {payload}" if kind == "voice" else payload)
+                except anthropic.AuthenticationError:
+                    self.ui.notice("Your API key was rejected. Check it in Settings.")
+                except anthropic.RateLimitError:
+                    self.ui.notice("Rate limited by the Claude API. Wait a moment and try again.")
+                except anthropic.APIStatusError as e:
+                    self.ui.notice(f"Claude API error {e.status_code}: {e.message}")
+                except anthropic.APIConnectionError:
+                    self.ui.notice("Can't reach the Claude API. Check your internet connection.")
+                except Exception as e:
+                    log.exception("turn failed")
+                    self.ui.notice(f"Something went wrong: {e!r}")
+                finally:
+                    await self.set_status(busy=False, usage=dict(agent.usage))
+
+    async def _wait_for_reload(self) -> None:
+        while True:
+            kind, _ = await self.queue.get()
+            if kind == "reload":
+                return
+
+
+def _env_key() -> bool:
+    import os
+    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+
+
+def build_app(config_path: Path, key: str, local_only: bool = False, port: int = 8790,
+              announce: bool = True, robot_name: str | None = None) -> Starlette:
+    ui = WebUI()
+    session = Session(config_path, ui)
+    robot_name = robot_name or socket.gethostname()
+
+    async def tell_pair_code(code: str, device: str) -> None:
+        ui.notice(f"Pairing code for {device}: {code}")
+        hub = session.hub
+        speak = hub.tools.get("speak") if hub else None
+        if speak:
+            spaced = ", ".join(code)
+            await speak.tool.call({"text": f"{spaced}. {spaced}.", "emotion": "happy"})
+
+    pairing = Pairing(key, tell_pair_code)
+    local_hosts = {"127.0.0.1", "localhost"}
+
+    def authorized(req) -> bool:
+        host = (req.headers.get("host") or "").split(":")[0]
+        if local_only and host not in local_hosts:
+            return False
+        got = req.query_params.get("k") or req.headers.get("x-app-key", "")
+        return secrets.compare_digest(got.encode(), key.encode())
+
+    async def index(req: Request):
+        if not authorized(req):
+            return Response("Open the app from the link it printed / opened.", status_code=403)
+        html = resources.files("robot_app").joinpath("web/index.html").read_text(encoding="utf-8")
+        return HTMLResponse(html)
+
+    async def get_config(req: Request):
+        if not authorized(req):
+            return Response(status_code=403)
+        raw = read_raw(config_path)
+        for path in SECRET_FIELDS:
+            if _get(raw, path):
+                _set(raw, path, MASK)
+        return JSONResponse({"path": str(config_path), "config": raw})
+
+    async def put_config(req: Request):
+        if not authorized(req):
+            return Response(status_code=403)
+        new = await req.json()
+        if not isinstance(new, dict):
+            return JSONResponse({"error": "config must be a JSON object"}, status_code=400)
+        old = read_raw(config_path)
+        for path in SECRET_FIELDS:  # masked value = keep the stored secret
+            if _get(new, path) == MASK:
+                _set(new, path, _get(old, path))
+        write_raw(config_path, new)
+        await session.queue.put(("reload", None))
+        return JSONResponse({"ok": True})
+
+    async def ws_endpoint(ws: WebSocket):
+        if not authorized(ws):
+            await ws.close(code=4403)
+            return
+        await ws.accept()
+        ui.sockets.add(ws)
+        await ws.send_json({"type": "history", "events": ui.history})
+        await ws.send_json({"type": "status", **session.status})
+        try:
+            while True:
+                msg = await ws.receive_json()
+                t = msg.get("type")
+                if t == "chat" and str(msg.get("text", "")).strip():
+                    await session.queue.put(("chat", str(msg["text"]).strip()))
+                elif t == "approve" and msg.get("id") in ui.pending:
+                    fut = ui.pending[msg["id"]]
+                    if not fut.done():
+                        fut.set_result(msg.get("answer", "no"))
+                elif t == "reset":
+                    await session.queue.put(("reset", None))
+                elif t == "reconnect":
+                    await session.queue.put(("reload", None))
+        except WebSocketDisconnect:
+            pass
+        finally:
+            ui.sockets.discard(ws)
+
+    async def utterance(req: Request):
+        """The robot's microphone listener posts what it heard here."""
+        if not authorized(req):
+            return Response(status_code=403)
+        body = await req.json()
+        text = str(body.get("text", "")).strip()
+        if text:
+            await session.queue.put(("voice", text))
+        return JSONResponse({"ok": True, "busy": bool(session.status.get("busy"))})
+
+    async def companion_ws(ws: WebSocket):
+        if not authorized(ws):
+            await ws.close(code=4403)
+            return
+        await ws.accept()
+        conn = None
+        try:
+            hello = await ws.receive_json()
+            if hello.get("type") != "hello":
+                await ws.close(code=4400)
+                return
+            name = "".join(c for c in str(hello.get("name", "laptop")) if c.isalnum() or c in "-_.")[:40] or "laptop"
+            conn = CompanionConnection(name, ws.send_json)
+            added = await session.add_companion(conn, list(hello.get("tools") or []))
+            await ws.send_json({"type": "welcome", "accepted": added})
+            while True:
+                msg = await ws.receive_json()
+                if msg.get("type") == "result":
+                    conn.resolve(msg)
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if conn:
+                await session.remove_companion(conn)
+
+    async def info(req: Request):
+        return JSONResponse({"name": robot_name, "app": "robothead", "version": 2})
+
+    async def robot_mcp(req: Request):
+        if not authorized(req):
+            return Response(status_code=403)
+        cfg = load_config(config_path, must_exist=False)
+        robot = next((s for s in cfg.servers if s.name == "robot-head" and s.url), None)
+        if robot is None:
+            return JSONResponse({"error": "no robot server configured on the brain"}, status_code=404)
+        return await proxy_robot_mcp(req, robot.url, robot.headers)
+
+    announcer = Announcer(robot_name, port)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(app):
+        task = asyncio.create_task(session.run())
+        if announce and not local_only:
+            await announcer.start()
+        yield
+        await announcer.stop()
+        await session.queue.put(("stop", None))
+        try:
+            await asyncio.wait_for(task, timeout=5)
+        except (asyncio.TimeoutError, Exception):
+            task.cancel()
+
+    return Starlette(
+        routes=[
+            Route("/", index),
+            Route("/api/config", get_config, methods=["GET"]),
+            Route("/api/config", put_config, methods=["PUT"]),
+            Route("/api/utterance", utterance, methods=["POST"]),
+            Route("/api/info", info, methods=["GET"]),
+            Route("/api/pair/start", pairing.start, methods=["POST"]),
+            Route("/api/pair/finish", pairing.finish, methods=["POST"]),
+            Route("/robot-mcp", robot_mcp, methods=["GET", "POST", "DELETE"]),
+            WebSocketRoute("/ws", ws_endpoint),
+            WebSocketRoute("/companion", companion_ws),
+        ],
+        lifespan=lifespan,
+    )
+
+
+def load_or_create_key(config_path: Path) -> str:
+    key_file = config_path.parent / "app_key.txt"
+    if key_file.exists():
+        return key_file.read_text().strip()
+    key = secrets.token_urlsafe(16)
+    key_file.parent.mkdir(parents=True, exist_ok=True)
+    key_file.write_text(key)
+    return key
+
+
+def _lan_ip() -> str:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("10.255.255.255", 1))
+            return s.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
+
+
+def run(config_path: Path, port: int = 8790, local_only: bool = False, open_browser: bool = False) -> None:
+    key = load_or_create_key(config_path)
+    host = "127.0.0.1" if local_only else "0.0.0.0"
+    shown = "127.0.0.1" if local_only else _lan_ip()
+    url = f"http://{shown}:{port}/?k={key}"
+    print("Robot brain running.")
+    print(f"  Chat page (open on your phone or laptop): {url}")
+    if not local_only:
+        print(f"  Also works as: http://{socket.gethostname()}.local:{port}/?k={key}")
+    print(f"  App key (for the laptop companion): {key}")
+    print(f"  Settings file: {config_path}")
+    app = build_app(config_path, key, local_only=local_only, port=port)
+    if open_browser:
+        import threading
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host=host, port=port, log_level="warning")

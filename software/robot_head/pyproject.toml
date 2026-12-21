@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "robot-head"
+version = "0.1.0"
+description = "Vision Robot Head: Raspberry Pi side. Exposes the eyes, jaw, camera and voice as an MCP server."
+requires-python = ">=3.10"
+dependencies = [
+    "mcp>=2.3,<3",
+    "uvicorn>=0.30",
+    "anyio>=4",
+    "pyserial>=3.5",
+]
+
+[project.optional-dependencies]
+voice = [
+    "vosk>=0.3.45",
+    "piper-tts>=1.3",
+]
+
+[project.scripts]
+robot-head = "robot_head.__main__:main"
+
+[tool.setuptools.package-data]
+robot_head = ["calibration.default.json"]
