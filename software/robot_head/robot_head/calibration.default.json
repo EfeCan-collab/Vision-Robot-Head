@@ -1,0 +1,12 @@
+{
+  "_comment": "Servo angles in degrees. Copy to calibration.json and tune with `python -m robot_head calibrate`. The firmware clamps eyes/lids to 60-120 and the jaw to 0-15 no matter what is written here.",
+  "jaw":           {"id": 0, "closed": 0,  "open": 15},
+  "left_eye_y":    {"id": 1, "center": 90, "min": 65, "max": 115, "invert": false},
+  "left_eye_x":    {"id": 2, "center": 90, "min": 70, "max": 110, "invert": false},
+  "left_lid_up":   {"id": 3, "open": 90, "closed": 115},
+  "left_lid_low":  {"id": 4, "open": 90, "closed": 65},
+  "right_eye_y":   {"id": 5, "center": 90, "min": 65, "max": 115, "invert": true},
+  "right_eye_x":   {"id": 6, "center": 90, "min": 70, "max": 110, "invert": false},
+  "right_lid_up":  {"id": 7, "open": 90, "closed": 65},
+  "right_lid_low": {"id": 8, "open": 90, "closed": 115}
+}
