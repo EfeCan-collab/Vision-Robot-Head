@@ -8,9 +8,20 @@ import time
 
 log = logging.getLogger(__name__)
 
-NUM_SERVOS = 9
+NUM_SERVOS = 22
+FIRST_NECK_ID = 15  # 15..20 neck S1..S6, 21 head yaw S7 (firmware refuses them until NECK_ENABLED)
 # Must match SERVOS[] in firmware/esp32_servo/esp32_servo.ino
-FIRMWARE_LIMITS = [(0.0, 15.0)] + [(60.0, 120.0)] * 8
+FIRMWARE_LIMITS = [
+    (72.0, 108.0),                    # 0 jaw
+    (66.0, 114.0), (66.0, 114.0),     # 1-2 eye x right, left
+    (70.0, 110.0),                    # 3 eyes y
+    (56.0, 124.0), (74.0, 106.0),     # 4-5 right lids upper, lower
+    (56.0, 124.0), (74.0, 106.0),     # 6-7 left lids upper, lower
+    (55.0, 125.0), (58.0, 122.0),     # 8-9 right brow inner, outer
+    (55.0, 125.0), (58.0, 122.0),     # 10-11 left brow inner, outer
+    (58.0, 122.0), (58.0, 122.0),     # 12-13 mouth corners right, left
+    (78.0, 102.0),                    # 14 upper lip
+] + [(30.0, 150.0)] * 6 + [(15.0, 165.0)]  # 15-20 neck, 21 yaw
 
 
 class LinkError(RuntimeError):
@@ -80,7 +91,7 @@ class SimLink(ServoLink):
     """
 
     LIMITS = FIRMWARE_LIMITS
-    HOME = [0.0] + [90.0] * 8
+    HOME = [90.0] * NUM_SERVOS
 
     def __init__(self) -> None:
         self.positions = list(self.HOME)
@@ -93,7 +104,7 @@ class SimLink(ServoLink):
         cmd = parts[0].upper()
         with self._lock:
             if cmd == "PING":
-                return "OK PONG pca1=sim pca2=sim"
+                return "OK PONG pca1=sim pca2=sim neck=0"
             if cmd == "S":
                 sid, deg = int(parts[1]), float(parts[2])
                 self._set(sid, deg)
@@ -111,6 +122,9 @@ class SimLink(ServoLink):
                 return "OK RELAX"
             if cmd == "GET":
                 return "OK " + " ".join(f"{p:.1f}" for p in self.positions)
+            if cmd == "FAN":
+                self.fan = parts[1] != "0" if len(parts) > 1 else getattr(self, "fan", True)
+                return f"OK FAN {int(self.fan)}"
             if cmd == "IRLEARN":
                 # a short fake NEC-like frame
                 timings = [9000, 4500] + [560, 560, 560, 1690] * 16 + [560]
@@ -123,5 +137,7 @@ class SimLink(ServoLink):
     def _set(self, sid: int, deg: float) -> None:
         if not 0 <= sid < NUM_SERVOS:
             raise LinkError(f"ERR bad id {sid}")
+        if sid >= FIRST_NECK_ID:
+            raise LinkError("ERR neck disabled (NECK_ENABLED false)")
         lo, hi = self.LIMITS[sid]
         self.positions[sid] = max(lo, min(hi, deg))

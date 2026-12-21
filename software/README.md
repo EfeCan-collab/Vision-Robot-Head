@@ -36,7 +36,7 @@ and so on). It asks you before running anything.
 
 | Folder | Runs on | What it does |
 |---|---|---|
-| `firmware/esp32_servo/` | ESP32-S3 | Servo control over UART with hard limits (jaw 0 to 15°). Optional IR LED and receiver for TV/AC remote. |
+| `firmware/esp32_servo/` | ESP32-S3 | Servo control over UART with hard limits from the head simulation (22 servos on 2 PCA9685). Optional IR LED and receiver for TV/AC remote. |
 | `robot_head/` | Pi | Robot MCP server: `speak` (with emotion), `set_expression` (14 emotions with intensity), `gesture` (wink, eye roll, laugh…), `look`, `set_eyelids`, `blink`, `set_jaw`, `capture_image`, alarms, timers and reminders. Also the microphone listener and the calibration tool. |
 | `robot_app/` | Pi (brain) and laptop (companion) | `brain`: Claude loop plus chat page. `companion`: lends the laptop's MCP servers to the brain. |
 | `install_pi.sh` | Pi | One-command install of everything as boot services |
@@ -89,7 +89,11 @@ sudo systemctl start robot-head
 In the calibration tool: `sel left_eye_x` → nudge with `++ -- + -` →
 `set center` / `set min` / `set max` (for lids and jaw: `set open` /
 `set closed`) → `test` → `save`. If "look right" moves an eye left, flip
-`invert` for that joint.
+`invert` for that joint. Do every face servo (`list` shows them all: eyes,
+lids, brows, mouth corners, upper lip, jaw). Left and right are mirrored, so
+the defaults are only a guess: for the brows and mouth corners, `+` must mean
+raised / smiling on both sides. Check each one with its linkage loose first,
+the jaw especially (MG996R).
 
 ## 4. Talk to it
 
@@ -186,8 +190,25 @@ Release (`.github/workflows/release.yml`).
 | `HOME [ms]`, `RELAX`, `GET`, `LIMITS` | rest pose, limp, angles, hard limits |
 | `IRLEARN [ms]` / `IRSEND <khz> <t1,t2,…>` | learn / send a remote-control signal |
 
-Servo ids: 0 jaw (PCA#1 ch0), 1 to 8 = PCA#2 ch0 to 7 (L eye up/down, L eye
-left/right, L upper lid, L lower lid, then the same for the right eye).
+Servo ids (v0.3, InMoov head + Stewart neck, two PCA9685 boards):
+
+| id | servo | PCA / channel |
+|---|---|---|
+| 0 | jaw MG996R | 0x41 ch 7 |
+| 1, 2 | right / left eye left-right | 0x40 ch 0, 1 |
+| 3 | both eyes up-down | 0x40 ch 2 |
+| 4, 5 | right upper / lower lid | 0x40 ch 3, 4 |
+| 6, 7 | left upper / lower lid | 0x40 ch 5, 6 |
+| 8, 9 | right brow inner / outer | 0x40 ch 7, 8 |
+| 10, 11 | left brow inner / outer | 0x40 ch 9, 10 |
+| 12, 13 | right / left mouth corner | 0x40 ch 11, 12 |
+| 14 | upper lip | 0x40 ch 13 |
+| 15–20 | neck S1–S6 MG996R | 0x41 ch 0–5 |
+| 21 | head yaw S7 MG996R | 0x41 ch 6 |
+| fan | head fan (AO3400), `FAN 0/1` | 0x40 ch 15 |
+
+The neck ids are refused until `NECK_ENABLED` is set in the firmware: the
+Stewart neck must only get poses from its inverse kinematics.
 
 ## Optional extras already in the code
 
