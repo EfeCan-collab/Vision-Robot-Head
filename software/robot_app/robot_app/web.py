@@ -30,6 +30,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .agent import MODELS, Agent
+from .brain_extras import Announcer, Pairing, proxy_robot_mcp
 from .companion_link import CompanionConnection, attach, detach
 from .config import load_config, read_raw, write_raw
 from .mcp_hub import McpHub
@@ -224,9 +225,21 @@ def _env_key() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
 
 
-def build_app(config_path: Path, key: str, local_only: bool = False) -> Starlette:
+def build_app(config_path: Path, key: str, local_only: bool = False, port: int = 8790,
+              announce: bool = True, robot_name: str | None = None) -> Starlette:
     ui = WebUI()
     session = Session(config_path, ui)
+    robot_name = robot_name or socket.gethostname()
+
+    async def tell_pair_code(code: str, device: str) -> None:
+        ui.notice(f"Pairing code for {device}: {code}")
+        hub = session.hub
+        speak = hub.tools.get("speak") if hub else None
+        if speak:
+            spaced = ", ".join(code)
+            await speak.tool.call({"text": f"{spaced}. {spaced}.", "emotion": "happy"})
+
+    pairing = Pairing(key, tell_pair_code)
     local_hosts = {"127.0.0.1", "localhost"}
 
     def authorized(req) -> bool:
@@ -327,10 +340,27 @@ def build_app(config_path: Path, key: str, local_only: bool = False) -> Starlett
             if conn:
                 await session.remove_companion(conn)
 
+    async def info(req: Request):
+        return JSONResponse({"name": robot_name, "app": "robothead", "version": 2})
+
+    async def robot_mcp(req: Request):
+        if not authorized(req):
+            return Response(status_code=403)
+        cfg = load_config(config_path, must_exist=False)
+        robot = next((s for s in cfg.servers if s.name == "robot-head" and s.url), None)
+        if robot is None:
+            return JSONResponse({"error": "no robot server configured on the brain"}, status_code=404)
+        return await proxy_robot_mcp(req, robot.url, robot.headers)
+
+    announcer = Announcer(robot_name, port)
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
         task = asyncio.create_task(session.run())
+        if announce and not local_only:
+            await announcer.start()
         yield
+        await announcer.stop()
         await session.queue.put(("stop", None))
         try:
             await asyncio.wait_for(task, timeout=5)
@@ -343,6 +373,10 @@ def build_app(config_path: Path, key: str, local_only: bool = False) -> Starlett
             Route("/api/config", get_config, methods=["GET"]),
             Route("/api/config", put_config, methods=["PUT"]),
             Route("/api/utterance", utterance, methods=["POST"]),
+            Route("/api/info", info, methods=["GET"]),
+            Route("/api/pair/start", pairing.start, methods=["POST"]),
+            Route("/api/pair/finish", pairing.finish, methods=["POST"]),
+            Route("/robot-mcp", robot_mcp, methods=["GET", "POST", "DELETE"]),
             WebSocketRoute("/ws", ws_endpoint),
             WebSocketRoute("/companion", companion_ws),
         ],
@@ -380,7 +414,7 @@ def run(config_path: Path, port: int = 8790, local_only: bool = False, open_brow
         print(f"  Also works as: http://{socket.gethostname()}.local:{port}/?k={key}")
     print(f"  App key (for the laptop companion): {key}")
     print(f"  Settings file: {config_path}")
-    app = build_app(config_path, key, local_only=local_only)
+    app = build_app(config_path, key, local_only=local_only, port=port)
     if open_browser:
         import threading
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()

@@ -9,6 +9,7 @@ real SDK request building is exercised.
 
 import json
 import subprocess
+import tempfile
 import sys
 import time
 
@@ -73,7 +74,8 @@ async def main() -> None:
 
 if __name__ == "__main__":
     server = subprocess.Popen([sys.executable, "-m", "robot_head", "serve", "--sim", "--no-idle",
-                               "--host", "127.0.0.1", "--port", str(PORT), "--token", TOKEN])
+                               "--host", "127.0.0.1", "--port", str(PORT), "--token", TOKEN],
+                              cwd=tempfile.mkdtemp())  # not software/, where the source folder would shadow the package
     try:
         time.sleep(3)
         anyio.run(main)

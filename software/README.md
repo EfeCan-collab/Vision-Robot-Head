@@ -14,7 +14,7 @@ and so on). It asks you before running anything.
   phone/laptop ───► │ chat page :8790 ──────────────────► BRAIN (robot_app)  ◄──► Claude API   │
   browser           │                                     · conversation loop   (your key,     │
                     │                                     · MCP servers on Pi    Haiku 5.5     │
-  laptop companion ►│ /companion (Wi-Fi or Tailscale) ──► · laptop's MCP tools   by default)   │
+  desktop app      ►│ /companion (Wi-Fi or Tailscale) ──► · laptop's MCP tools   by default)   │
   (lends its MCPs)  │                                             │ MCP                        │
                     │ ROBOT SERVER (robot_head) ◄─────────────────┘                            │
                     │ eyes · lids · jaw · camera · Piper voice · alarms · (IR remote)          │
@@ -102,29 +102,45 @@ In the calibration tool: `sel left_eye_x` → nudge with `++ -- + -` →
 It answers out loud, in the language you use, with expressions and gestures
 that match what it says.
 
-## 5. Connect your laptop (lend it your MCP tools)
+## 5. The desktop app (RobotHead.exe)
 
-Download `RobotHeadCompanion.exe` from **Releases** and run it. The first
-time, it asks for the robot address (`robothead.local` or the Pi's IP) and
-the app key, then remembers them.
+Download `RobotHead.exe` from **Releases** and open it. It's one window
+(Turkish or English) that does everything; no terminal, no typing keys:
 
-It uses the MCP servers from `%APPDATA%\RobotHead\companion.json`. If that
-file doesn't exist, it falls back to Claude Desktop's list. The format is
-the same as Claude Desktop's:
+1. **Find:** it finds the robot on your Wi-Fi by itself (mDNS). You can also
+   type `robothead.local` or the Pi's IP.
+2. **Pair:** the robot **says a 4-digit code out loud**. Type it in. The app
+   then gets the robot's app key and remembers it. Codes expire after two
+   minutes and allow 5 tries.
+3. **Claude API key:** paste it once. It's stored only on the robot
+   (`~/.config/robothead/config.json`) and shown masked afterwards.
+4. **MCPs** tab: **+ Add MCP** with a command (`npx …`) or a URL, and pick
+   where it runs:
+   * **On this computer:** runs on your PC while the app is open (files,
+     calendar, notes…). Each call pops up an approval card (Yes / No /
+     Always) unless you turn "ask every time" off.
+   * **On the robot:** runs on the Pi, works even when your PC is off. Best
+     for remote MCP servers with a URL.
+   One click imports the servers you already have in Claude Desktop.
+5. **Chat** tab: talk to the robot by text (it still answers out loud).
+6. **Settings:** model and thinking level, **Connect to Claude Desktop**
+   (adds the robot as an MCP server in Claude Desktop, with a backup of
+   its config), unpair, language.
+
+The app keeps its settings in `%APPDATA%\RobotHead\` (`desktop.json`,
+`companion.json`). The `companion.json` format is the same as Claude
+Desktop's:
 
 ```json
 {
   "mcpServers": {
-    "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\YOU\\Documents"]},
-    "google-calendar": {"command": "npx", "args": ["@cocal/google-calendar-mcp"],
-                        "env": {"GOOGLE_OAUTH_CREDENTIALS": "C:\\Users\\YOU\\gcp-oauth.keys.json"}}
+    "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Users\\YOU\\Documents"]}
   }
 }
 ```
 
-While it's open, the robot can use those tools. Each call shows up in the
-companion window and waits for **y / n / a** (always). Close the window and
-the robot loses those tools until next time. Running from source works too:
+From source: `python -m robot_app app` (add `--browser` to use the browser
+instead of a window). The older terminal companion still works:
 `python -m robot_app companion --robot robothead.local --key <app key>`.
 
 **Away from home?** Install [Tailscale](https://tailscale.com) (free) on the
@@ -136,7 +152,7 @@ and on your laptop or phone. Then use the Pi's Tailscale name instead of
 
 Servers that should work even when the laptop is off, such as remote MCP
 servers with a URL, go in the chat page's **Settings → MCP servers**.
-Laptop programs belong in the companion.
+Laptop programs belong under "On this computer".
 
 ## Security notes
 
@@ -147,8 +163,12 @@ Laptop programs belong in the companion.
   you're on a network you don't trust.
 * The robot server only listens on the Pi itself (`127.0.0.1`), and the
   brain talks to it with a separate token.
-* Laptop tools always ask on the laptop unless you start the companion with
-  `--yes`.
+* Laptop tools ask on the laptop before every use unless you switch that
+  off for a server in the app.
+* Pairing only hands out the key after the spoken code is typed correctly,
+  so someone has to be next to the robot to pair a new computer.
+* The desktop app's own page only answers on `127.0.0.1` and needs a random
+  key made at every start.
 
 ## Try it all on a PC without hardware
 
@@ -169,12 +189,13 @@ Automatic tests (no API key needed):
 ```bash
 python tests/test_sim_e2e.py      # robot tools through the agent loop
 python tests/test_brain_e2e.py    # brain + robot + laptop companion + voice, with a fake Claude API
+python tests/test_desktop_e2e.py  # desktop app: find, pair, API key, laptop MCP + approval, Claude Desktop
 ```
 
 ## Making a release
 
 Push a tag (`git tag v0.2.0 && git push --tags`). GitHub Actions builds
-`RobotHeadCompanion.exe` and the firmware `.bin` and attaches them to a
+`RobotHead.exe` and the firmware `.bin` and attaches them to a
 Release (`.github/workflows/release.yml`).
 
 ## Serial protocol (Pi ↔ ESP32)

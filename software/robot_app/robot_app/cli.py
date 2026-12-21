@@ -4,7 +4,9 @@
   python -m robot_app companion  --robot ... --key ...      lend this laptop's MCP servers to the robot
   python -m robot_app chat       [--config ...]             terminal chat (no browser)
   python -m robot_app tools      [--config ...]             list connected MCP servers and tools
+  python -m robot_app app                                   the desktop app (window)
   python -m robot_app mcp home_assistant                    run a built-in MCP server on stdio
+  python -m robot_app mcp robot --robot ... --key ...       the robot as a stdio MCP server (Claude Desktop)
 """
 
 from __future__ import annotations
@@ -127,7 +129,13 @@ def main(argv: list[str] | None = None) -> None:
         if rest[:1] == ["home_assistant"]:
             from .builtin.home_assistant import main as ha_main
             return ha_main(rest[1:])
-        raise SystemExit("usage: python -m robot_app mcp home_assistant")
+        if rest[:1] == ["robot"]:
+            from .bridge import main as bridge_main
+            return bridge_main(rest[1:])
+        raise SystemExit("usage: python -m robot_app mcp [home_assistant|robot]")
+    if cmd == "app":
+        from .desktop import main as desktop_main
+        return desktop_main(rest)
     if cmd not in ("brain", "chat", "tools"):
         raise SystemExit(USAGE)
 
