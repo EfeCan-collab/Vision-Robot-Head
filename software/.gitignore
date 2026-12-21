@@ -1,0 +1,5 @@
+.venv/
+__pycache__/
+*.egg-info/
+robot_app/config.json
+robot_token.txt
