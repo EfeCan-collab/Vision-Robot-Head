@@ -36,7 +36,7 @@ and so on). It asks you before running anything.
 
 | Folder | Runs on | What it does |
 |---|---|---|
-| `firmware/esp32_servo/` | ESP32-S3 | Servo control over UART with hard limits (jaw 0 to 15°). Optional IR LED and receiver for TV/AC remote. |
+| `firmware/esp32_servo/` | ESP32-S3 | Servo control over UART with hard limits from the head simulation (22 servos on 2 PCA9685). Optional IR LED and receiver for TV/AC remote. |
 | `robot_head/` | Pi | Robot MCP server: `speak` (with emotion), `set_expression` (14 emotions with intensity), `gesture` (wink, eye roll, laugh…), `look`, `set_eyelids`, `blink`, `set_jaw`, `capture_image`, alarms, timers and reminders. Also the microphone listener and the calibration tool. |
 | `robot_app/` | Pi (brain) and laptop (companion) | `brain`: Claude loop plus chat page. `companion`: lends the laptop's MCP servers to the brain. |
 | `install_pi.sh` | Pi | One-command install of everything as boot services |
@@ -89,7 +89,31 @@ sudo systemctl start robot-head
 In the calibration tool: `sel left_eye_x` → nudge with `++ -- + -` →
 `set center` / `set min` / `set max` (for lids and jaw: `set open` /
 `set closed`) → `test` → `save`. If "look right" moves an eye left, flip
-`invert` for that joint.
+`invert` for that joint. Do every face servo (`list` shows them all: eyes,
+lids, brows, mouth corners, upper lip, jaw). Left and right are mirrored, so
+the defaults are only a guess: for the brows and mouth corners, `+` must mean
+raised / smiling on both sides. Check each one with its linkage loose first,
+the jaw especially (MG996R).
+
+### Neck (Stewart platform + head yaw S7)
+
+The neck stays off until you trim it. With the rods unhooked from the cranks:
+
+```bash
+sudo systemctl stop robot-head
+cd ~/robothead && venv/bin/python -m robot_head calibrate
+> neck on
+> leg 1        # then + - ++ -- until the crank is level; same for leg 2..6
+> yaw          # + - until the head looks straight ahead
+> save
+```
+
+Hook the rods back on, set `"enabled": true` under `"neck"` in
+`~/robothead/calibration.json`, and start the service again. Check the
+directions once with the chat page ("nod", "tilt your head right"): if the head
+tips the wrong way, flip `pitch_sign`, `roll_sign` or `yaw.sign`. If a bigger
+pulse lowers the crank instead of raising it, set `servo_sign` to -1. Measure
+the horn height h and set `horn_offset` to h − 3.0.
 
 ## 4. Talk to it
 
@@ -186,8 +210,30 @@ Release (`.github/workflows/release.yml`).
 | `HOME [ms]`, `RELAX`, `GET`, `LIMITS` | rest pose, limp, angles, hard limits |
 | `IRLEARN [ms]` / `IRSEND <khz> <t1,t2,…>` | learn / send a remote-control signal |
 
-Servo ids: 0 jaw (PCA#1 ch0), 1 to 8 = PCA#2 ch0 to 7 (L eye up/down, L eye
-left/right, L upper lid, L lower lid, then the same for the right eye).
+Servo ids (v0.3, InMoov head + Stewart neck, two PCA9685 boards):
+
+| id | servo | PCA / channel |
+|---|---|---|
+| 0 | jaw MG996R | 0x41 ch 7 |
+| 1, 2 | right / left eye left-right | 0x40 ch 0, 1 |
+| 3 | both eyes up-down | 0x40 ch 2 |
+| 4, 5 | right upper / lower lid | 0x40 ch 3, 4 |
+| 6, 7 | left upper / lower lid | 0x40 ch 5, 6 |
+| 8, 9 | right brow inner / outer | 0x40 ch 7, 8 |
+| 10, 11 | left brow inner / outer | 0x40 ch 9, 10 |
+| 12, 13 | right / left mouth corner | 0x40 ch 11, 12 |
+| 14 | upper lip | 0x40 ch 13 |
+| 15–20 | neck S1–S6 MG996R | 0x41 ch 0–5 |
+| 21 | head yaw S7 MG996R | 0x41 ch 6 |
+| fan | head fan (AO3400), `FAN 0/1` | 0x40 ch 15 |
+| relay | servo power relay IN (jumper L), GPIO 4 | released at boot, closes after the first move, `RELAX` releases it |
+
+`NECK 0|1` turns the neck off/on. The neck ids are refused while it is off,
+and `HOME` never moves the neck: the Stewart neck must only get poses from its
+inverse kinematics (`robot_head/neck.py`, ported from `stewart_ik_sw.py`). The
+Pi sends `NECK 1` only when `neck.enabled` is true in `calibration.json`, and it
+moves the neck in small pose steps that each pass the IK check (servo ±60°,
+rod ends 18°).
 
 ## Optional extras already in the code
 

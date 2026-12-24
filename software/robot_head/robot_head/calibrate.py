@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .head import load_calibration
 from .link import FIRMWARE_LIMITS, SerialLink, SimLink
+from .neck import DEFAULT_NECK_CAL, US_PER_DEG
 
 HELP = """
 commands:
@@ -26,6 +27,13 @@ commands:
   test                 sweep the selected joint between its stored values
   save                 write calibration.json
   home | relax | quit
+
+neck trims (rods unhooked from the cranks, so a single leg can move freely):
+  neck on | neck off   let the firmware drive the neck servos
+  leg <1-6>            select a neck leg; it goes to its neutral pulse (90 deg + trim)
+  + / -  ++ / --       with a leg selected: change its trim by 2 / 10 us until the crank is level
+  yaw                  select the head yaw servo S7; + / - move its center by 1 / 5 deg
+  When all six are level, set "enabled": true under "neck" and save.
 """
 
 
@@ -47,8 +55,18 @@ def main(argv: list[str] | None = None) -> None:
     print("controller:", link.ping())
     cal = load_calibration(args.calibration)
     cal.pop("_comment", None)
+    neck = cal.setdefault("neck", {})
+    for k, v in DEFAULT_NECK_CAL.items():
+        neck.setdefault(k, v if not isinstance(v, (list, dict)) else type(v)(v))
     link.home(500)
     joint, angle = None, 90.0
+    leg = None  # 0..5 for a neck leg, "yaw" for S7
+
+    def neck_send():
+        if leg == "yaw":
+            link.move({neck["yaw"]["id"]: float(neck["yaw"]["center"])}, 300)
+        else:
+            link.move({neck["ids"][leg]: 90.0 + neck["trim_us"][leg] / US_PER_DEG}, 300)
     print(HELP)
     while True:
         try:
@@ -62,8 +80,33 @@ def main(argv: list[str] | None = None) -> None:
             if cmd == "list":
                 for name, c in cal.items():
                     print(f"  {name:14s} {c}")
+            elif cmd == "neck":
+                print("  ", link.command(f"NECK {1 if rest and rest[0] == 'on' else 0}"))
+                leg = None
+            elif cmd == "leg":
+                leg, joint = int(rest[0]) - 1, None
+                if not 0 <= leg < 6:
+                    raise ValueError("leg is 1-6")
+                neck_send()
+                print(f"  leg S{leg + 1} trim {neck['trim_us'][leg]} us")
+            elif cmd == "yaw":
+                leg, joint = "yaw", None
+                neck_send()
+                print(f"  yaw center {neck['yaw']['center']} deg")
+            elif cmd in ("+", "-", "++", "--") and leg is not None:
+                sign = 1 if cmd[0] == "+" else -1
+                if leg == "yaw":
+                    neck["yaw"]["center"] = round(neck["yaw"]["center"] + sign * (5 if len(cmd) == 2 else 1), 1)
+                    print(f"  yaw center {neck['yaw']['center']} deg")
+                else:
+                    t = neck["trim_us"][leg] + sign * (10 if len(cmd) == 2 else 2)
+                    neck["trim_us"][leg] = max(-200, min(200, t))
+                    print(f"  leg S{leg + 1} trim {neck['trim_us'][leg]} us")
+                neck_send()
             elif cmd == "sel":
-                joint = rest[0]
+                joint, leg = rest[0], None
+                if joint == "neck":
+                    raise ValueError("use neck on / leg <n> / yaw for the neck")
                 c = cal[joint]
                 angle = float(c.get("center", c.get("open", c.get("closed", 90))))
                 link.move({c["id"]: angle}, 300)
@@ -97,4 +140,8 @@ def main(argv: list[str] | None = None) -> None:
                 print(HELP)
         except Exception as e:  # keep the session alive on typos
             print("  error:", e)
+    try:
+        link.command("NECK 0")
+    except Exception:
+        pass
     link.relax()
