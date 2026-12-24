@@ -226,6 +226,7 @@ Servo ids (v0.3, InMoov head + Stewart neck, two PCA9685 boards):
 | 15–20 | neck S1–S6 MG996R | 0x41 ch 0–5 |
 | 21 | head yaw S7 MG996R | 0x41 ch 6 |
 | fan | head fan (AO3400), `FAN 0/1` | 0x40 ch 15 |
+| relay | servo power relay IN (jumper L), GPIO 4 | released at boot, closes after the first move, `RELAX` releases it |
 
 `NECK 0|1` turns the neck off/on. The neck ids are refused while it is off,
 and `HOME` never moves the neck: the Stewart neck must only get poses from its

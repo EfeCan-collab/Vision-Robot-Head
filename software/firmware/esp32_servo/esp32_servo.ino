@@ -43,6 +43,7 @@
 //   RELAX                   stop sending pulses (servos go limp, fan stays)
 //   GET                     -> OK <deg0> <deg1> ... <deg21>
 //   FAN 0|1                 head fan off / on
+//   RELAY                   -> OK RELAY 0|1 (servo power relay, closes by itself after the first move)
 //   LIMITS                  -> OK id:min:max ...
 //   IRLEARN [timeout_ms]    wait for a remote button press on the IR receiver
 //                           -> OK IR <count> <mark,space,mark,...>  (microseconds)
@@ -50,7 +51,7 @@
 //
 // IR (optional, about $2 of parts) makes the head a universal remote for TVs
 // and AC units of any brand by learning and replaying their remote's signals:
-//   IR LED   : GPIO4 -> 220 ohm -> base of a 2N2222/S8050 NPN; LED from 5V
+//   IR LED   : GPIO16 -> 220 ohm -> base of a 2N2222/S8050 NPN; LED from 5V
 //              through 33 ohm to the collector; emitter to GND.
 //   Receiver : VS1838B / TSOP38238 OUT -> GPIO7, VCC 3.3V, GND.
 //
@@ -66,7 +67,14 @@ static const int PIN_SCL = 9;
 static const int PIN_UART_TX = 5;
 static const int PIN_UART_RX = 6;
 static const uint32_t UART_BAUD = 115200;
-static const int PIN_IR_TX = 4;
+static const int PIN_IR_TX = 16;    // GPIO4 is the servo power relay
+// Servo power relay (module with jumper L: IN LOW = closed), same pin as the
+// neck firmware StewartIkiz v1.2+. Released at boot; it closes only after the
+// first servo pulses are out, and RELAX releases it. If the servo power comes
+// straight from the buck, this pin is simply unused.
+static const int PIN_RELAY = 4;
+static const int RELAY_CLOSED = LOW;
+static const int RELAY_OPEN = HIGH;
 static const int PIN_IR_RX = 7;
 static const int IR_MAX_EDGES = 600;   // long AC frames need ~300-450
 
@@ -156,8 +164,22 @@ static void writeServo(int id, float deg) {
   pca[s.board].writeMicroseconds(s.channel, us);
 }
 
+bool driven[NUM_SERVOS];  // pulses are being sent to this servo
+bool relayOn = false;
+
+static void setRelay(bool on) {
+  relayOn = on;
+  digitalWrite(PIN_RELAY, on ? RELAY_CLOSED : RELAY_OPEN);
+}
+
 static void startMove(int id, float deg, uint32_t ms) {
   deg = clampDeg(id, deg);
+  if (!driven[id] && servoEnabled(id)) {
+    // first pulse after a relax: start from the last known angle, then ease
+    writeServo(id, currentDeg[id]);
+    driven[id] = true;
+  }
+  if (!relayOn) setRelay(true);  // only now, with pulses already on the servos
   motion[id].startDeg = currentDeg[id];
   motion[id].targetDeg = deg;
   motion[id].startMs = millis();
@@ -177,6 +199,8 @@ static void relaxAll() {
       pca[b].setPWM(ch, 0, 4096);  // full off
     }
   }
+  for (int id = 0; id < NUM_SERVOS; id++) driven[id] = false;
+  setRelay(false);
   relaxed = true;
 }
 
@@ -184,6 +208,7 @@ static void neckOff() {
   for (int id = FIRST_NECK_ID; id < NUM_SERVOS; id++) {
     motion[id].durationMs = 0;
     motion[id].targetDeg = currentDeg[id];
+    driven[id] = false;
     if (boardOk[SERVOS[id].board]) pca[SERVOS[id].board].setPWM(SERVOS[id].channel, 0, 4096);
   }
 }
@@ -309,6 +334,8 @@ static void handleLine(String line) {
     for (int id = 0; id < NUM_SERVOS; id++)
       s += " " + String(id) + ":" + String(SERVOS[id].minDeg, 0) + ":" + String(SERVOS[id].maxDeg, 0);
     reply(s);
+  } else if (cmd == "RELAY") {
+    reply(String("OK RELAY ") + (relayOn ? "1" : "0"));
   } else if (cmd == "NECK") {
     if (n >= 2) {
       bool on = tok[1].toInt() != 0;
@@ -355,6 +382,8 @@ void setup() {
   Serial.begin(115200);
   PiSerial.begin(UART_BAUD, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
   lineBuf.reserve(4096);
+  pinMode(PIN_RELAY, OUTPUT);
+  digitalWrite(PIN_RELAY, RELAY_OPEN);  // first thing: servo power off
   pinMode(PIN_IR_RX, INPUT_PULLUP);
   pinMode(PIN_IR_TX, OUTPUT);
   digitalWrite(PIN_IR_TX, LOW);

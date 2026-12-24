@@ -127,6 +127,8 @@ class SimLink(ServoLink):
                 return "OK RELAX"
             if cmd == "GET":
                 return "OK " + " ".join(f"{p:.1f}" for p in self.positions)
+            if cmd == "RELAY":
+                return "OK RELAY 1"
             if cmd == "FAN":
                 self.fan = parts[1] != "0" if len(parts) > 1 else getattr(self, "fan", True)
                 return f"OK FAN {int(self.fan)}"
