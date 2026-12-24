@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -29,6 +30,11 @@ from .config import ServerConfig, _expand, user_config_dir
 from .mcp_hub import McpHub
 
 log = logging.getLogger(__name__)
+
+
+def clean_name(name: str) -> str:
+    """The computer name as the robot shows it (the brain keeps only these characters)."""
+    return "".join(c for c in str(name) if c.isalnum() or c in "-_.")[:40] or "laptop"
 
 
 def claude_desktop_config() -> Path:
@@ -64,6 +70,8 @@ class Companion:
         self.connected = False
         self.rejected = False  # the robot refused the key (re-pair needed)
         self.accepted: list[str] = []
+        self.ws = None  # open link to the robot, if any
+        self._remote: dict[str, asyncio.Future] = {}
 
     def say(self, text: str) -> None:
         """Progress messages; the desktop app shows these in its window."""
@@ -77,6 +85,27 @@ class Companion:
             answer = await anyio.to_thread.run_sync(input, "  allow? [y]es / [n]o / [a]lways for this tool: ")
         answer = answer.strip().lower()
         return "always" if answer.startswith("a") else "yes" if answer.startswith("y") else "no"
+
+    async def ask_remote(self, rid: str, tool: str, args: dict) -> str | None:
+        """Asks on the robot's chat pages (the phone app). None if the link drops."""
+        ws = self.ws
+        if ws is None:
+            return None
+        fut = asyncio.get_running_loop().create_future()
+        self._remote[rid] = fut
+        try:
+            await ws.send(json.dumps({"type": "ask", "id": rid, "name": tool, "args": args}, default=str))
+            return await fut
+        except (ConnectionClosed, OSError):
+            return None
+        finally:
+            self._remote.pop(rid, None)
+
+    async def cancel_remote(self, rid: str) -> None:
+        ws = self.ws
+        if ws is not None:
+            with contextlib.suppress(ConnectionClosed, OSError):
+                await ws.send(json.dumps({"type": "ask_cancel", "id": rid}))
 
     async def approve(self, server: str, tool: str, args: dict) -> bool:
         if self.auto_approve or tool in self.always or not self.hub.tools[tool].require_approval:
@@ -118,7 +147,7 @@ class Companion:
                     await ws.send(json.dumps({"type": "hello", "name": self.name, "tools": tools}))
                     welcome = json.loads(await ws.recv())
                     accepted = welcome.get("accepted", [])
-                    self.connected, self.accepted = True, accepted
+                    self.connected, self.accepted, self.ws = True, accepted, ws
                     self.say(f"Connected to the robot. It can now use {len(accepted)} tools from this laptop.")
                     skipped = sorted(set(t["name"] for t in tools) - set(accepted))
                     if skipped:
@@ -132,7 +161,15 @@ class Companion:
                                 task = asyncio.create_task(self.handle_call(ws, msg))
                                 tasks.add(task)
                                 task.add_done_callback(tasks.discard)
+                            elif msg.get("type") == "answer":
+                                fut = self._remote.get(str(msg.get("id")))
+                                if fut and not fut.done():
+                                    fut.set_result(str(msg.get("answer", "no")))
                     finally:
+                        self.ws = None
+                        for fut in self._remote.values():
+                            if not fut.done():
+                                fut.set_result(None)
                         for task in tasks:
                             task.cancel()
                     self.connected = False

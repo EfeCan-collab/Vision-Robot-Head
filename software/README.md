@@ -143,6 +143,19 @@ From source: `python -m robot_app app` (add `--browser` to use the browser
 instead of a window). The older terminal companion still works:
 `python -m robot_app companion --robot robothead.local --key <app key>`.
 
+## 6. The phone app
+
+Open `http://robothead.local:8790` on your phone (same Wi-Fi), tap **Get a
+code**, type the code the robot says, then **Add to Home Screen**. It works
+like an app: chat, approval cards for your computer's MCP tools, model
+picker and cost. Pairing locks for an hour after 15 wrong codes. Turkish
+guide for phone + SolidWorks: [docs/telefon-ve-solidworks-tr.md](docs/telefon-ve-solidworks-tr.md).
+The old chat page is at `/classic?k=<app key>`.
+
+In the desktop app, closing the window keeps it running in the background
+(open RobotHead again to bring it back, or use **Quit** in Settings), and
+the packaged app can start with Windows.
+
 **Away from home?** Install [Tailscale](https://tailscale.com) (free) on the
 Pi (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`)
 and on your laptop or phone. Then use the Pi's Tailscale name instead of

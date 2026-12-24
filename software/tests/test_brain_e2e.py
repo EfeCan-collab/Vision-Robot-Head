@@ -91,7 +91,7 @@ async def main() -> None:
     try:
         # wrong key is refused
         async with httpx2.AsyncClient() as http:
-            r = await http.get(f"http://127.0.0.1:{BRAIN_PORT}/?k=nope")
+            r = await http.get(f"http://127.0.0.1:{BRAIN_PORT}/api/config?k=nope")
             assert r.status_code == 403, r.status_code
 
         async with connect(f"ws://127.0.0.1:{BRAIN_PORT}/ws?k=app-key") as ws:

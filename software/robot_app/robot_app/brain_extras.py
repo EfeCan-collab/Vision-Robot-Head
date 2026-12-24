@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 import socket
@@ -28,6 +29,7 @@ log = logging.getLogger(__name__)
 SERVICE_TYPE = "_robothead._tcp.local."
 PAIR_TTL_S = 120
 PAIR_MAX_TRIES = 5
+PAIR_MAX_FAILURES_PER_HOUR = 15  # stops guessing all 10,000 codes over many requests
 
 
 # ------------------------------------------------------------------ mDNS ---
@@ -95,14 +97,30 @@ class Pairing:
         self.key = key
         self.announce = announce  # async fn(code, device) that tells the user the code
         self.requests: dict[str, PairRequest] = {}
+        self.failures: list[float] = []
+        self._tasks: set[asyncio.Task] = set()  # wrong codes in the last hour, over all requests
 
     def _cleanup(self) -> None:
         now = time.monotonic()
         for rid in [r.id for r in self.requests.values() if now - r.created > PAIR_TTL_S]:
             del self.requests[rid]
 
+    async def _announce(self, code: str, device: str) -> None:
+        try:
+            await self.announce(code, device)
+        except Exception:
+            log.exception("could not announce pairing code")
+
+    def _locked(self) -> bool:
+        now = time.monotonic()
+        self.failures = [t for t in self.failures if now - t < 3600]
+        return len(self.failures) >= PAIR_MAX_FAILURES_PER_HOUR
+
     async def start(self, request: Request):
         self._cleanup()
+        if self._locked():
+            return JSONResponse({"error": "too many wrong codes; pairing is paused for up to an hour"},
+                                status_code=429)
         if len(self.requests) >= 5:
             return JSONResponse({"error": "too many pairing requests, wait a minute"}, status_code=429)
         body = await _json(request)
@@ -110,10 +128,9 @@ class Pairing:
         req = PairRequest(secrets.token_hex(8), device, f"{secrets.randbelow(10000):04d}")
         self.requests[req.id] = req
         log.warning("PAIRING CODE for %s: %s", device, req.code)
-        try:
-            await self.announce(req.code, device)
-        except Exception:
-            log.exception("could not announce pairing code")
+        task = asyncio.create_task(self._announce(req.code, device))  # speaking takes seconds; answer now
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
         return JSONResponse({"pair_id": req.id, "expires_in": PAIR_TTL_S})
 
     async def finish(self, request: Request):
@@ -122,8 +139,12 @@ class Pairing:
         req = self.requests.get(str(body.get("pair_id", "")))
         if req is None:
             return JSONResponse({"error": "pairing expired, start again"}, status_code=404)
+        if self._locked():
+            return JSONResponse({"error": "too many wrong codes; pairing is paused for up to an hour"},
+                                status_code=429)
         req.tries += 1
         if not secrets.compare_digest(str(body.get("code", "")).strip(), req.code):
+            self.failures.append(time.monotonic())
             if req.tries >= PAIR_MAX_TRIES:
                 del self.requests[req.id]
                 return JSONResponse({"error": "too many wrong codes, start again"}, status_code=403)

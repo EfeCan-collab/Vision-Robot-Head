@@ -127,12 +127,20 @@
     <div class="card">
       <h2 data-t="robot">Robot</h2>
       <div id="robot-info" class="hint"></div>
+      <label class="switch"><input type="checkbox" id="s-phone"><span data-t="phone_approval">Bu bilgisayardaki araçlar için onayı telefondan da verebileyim</span></label>
       <div class="row"><button class="danger" id="btn-forget" data-t="forget">Eşleştirmeyi kaldır</button></div>
     </div>
     <div class="card">
       <h2>Claude Desktop</h2>
       <p class="hint" data-t="cd_hint">Robotu Claude Desktop'a MCP olarak ekler; Claude Desktop'tan da robotu konuşturabilirsin. Sonra Claude Desktop'ı yeniden başlat.</p>
       <div class="row"><button id="btn-cd" data-t="cd_connect">Claude Desktop'a bağla</button><span class="hint" id="cd-msg"></span></div>
+    </div>
+    <div class="card">
+      <h2 data-t="bg_title">Arka planda çalışma</h2>
+      <p class="hint" data-t="bg_hint">Telefondan istediğin işleri bu bilgisayarda yapabilmesi için uygulama açık kalmalı (bilgisayar uyku modunda olmamalı).</p>
+      <label class="switch"><input type="checkbox" id="s-bg"><span data-t="bg_keep">Pencereyi kapatınca arka planda çalışmaya devam et</span></label>
+      <label class="switch" id="s-auto-box" hidden><input type="checkbox" id="s-auto"><span data-t="bg_auto">Windows açılınca otomatik başlat</span></label>
+      <div class="row" id="quit-row" hidden><button class="danger" id="btn-quit" data-t="quit">Uygulamadan tamamen çık</button></div>
     </div>
     <div class="card">
       <h2 data-t="language">Dil</h2>
@@ -213,7 +221,11 @@ const T = {
     api_key: "Claude API anahtarı", api_key_hint: "console.anthropic.com → API Keys. Anahtar yalnızca robotunda saklanır.",
     model: "Model", effort: "Düşünme seviyesi", save: "Kaydet", saved: "Kaydedildi", robot: "Robot", forget: "Eşleştirmeyi kaldır",
     cd_hint: "Robotu Claude Desktop'a MCP olarak ekler; Claude Desktop'tan da robotu konuşturabilirsin. Sonra Claude Desktop'ı yeniden başlat.",
-    cd_connect: "Claude Desktop'a bağla", cd_done: "Eklendi. Claude Desktop'ı yeniden başlat.", cd_already: "Zaten bağlı", cd_missing: "Bu bilgisayarda Claude Desktop bulunamadı. Kurduktan sonra burada bir düğme çıkar.",
+    cd_connect: "Claude Desktop'a bağla", cd_done: "Eklendi. Claude Desktop'ı yeniden başlat.", cd_already: "Zaten bağlı", bg_title: "Arka planda çalışma", bg_hint: "Telefondan istediğin işleri bu bilgisayarda yapabilmesi için uygulama açık kalmalı (bilgisayar uyku modunda olmamalı).",
+    bg_keep: "Pencereyi kapatınca arka planda çalışmaya devam et", bg_auto: "Windows açılınca otomatik başlat",
+    quit: "Uygulamadan tamamen çık", confirm_quit: "Uygulama kapanınca robot bu bilgisayardaki MCP'leri kullanamaz. Çıkılsın mı?",
+    phone_approval: "Bu bilgisayardaki araçlar için onayı telefondan da verebileyim",
+    cd_missing: "Bu bilgisayarda Claude Desktop bulunamadı. Kurduktan sonra burada bir düğme çıkar.",
     language: "Dil", w_find_title: "Robotunu bul", w_find_hint: "Robot ve bu bilgisayar aynı Wi-Fi'da olmalı.",
     w_searching: "Aranıyor…", w_manual: "Ya da adresini yaz (ör. robothead.local veya 192.168.1.40)", connect: "Bağlan",
     w_code_title: "Kodu gir", w_code_hint: "Robot 4 haneli bir kodu sesli söylüyor (sohbet sayfasında da görünür).",
@@ -236,7 +248,11 @@ const T = {
     api_key: "Claude API key", api_key_hint: "console.anthropic.com → API Keys. The key is stored only on your robot.",
     model: "Model", effort: "Thinking effort", save: "Save", saved: "Saved", robot: "Robot", forget: "Unpair",
     cd_hint: "Adds the robot to Claude Desktop as an MCP server, so Claude Desktop can drive it too. Restart Claude Desktop afterwards.",
-    cd_connect: "Connect to Claude Desktop", cd_done: "Added. Restart Claude Desktop.", cd_already: "Already connected", cd_missing: "Claude Desktop isn't installed on this computer. Install it and a button appears here.",
+    cd_connect: "Connect to Claude Desktop", cd_done: "Added. Restart Claude Desktop.", cd_already: "Already connected", bg_title: "Running in the background", bg_hint: "The app must stay open (and the computer awake) for the robot to do jobs on this computer that you ask for from your phone.",
+    bg_keep: "Keep running in the background when the window is closed", bg_auto: "Start automatically with Windows",
+    quit: "Quit the app completely", confirm_quit: "When the app is closed the robot can't use this computer's MCP servers. Quit?",
+    phone_approval: "Let me approve this computer's tools from my phone too",
+    cd_missing: "Claude Desktop isn't installed on this computer. Install it and a button appears here.",
     language: "Language", w_find_title: "Find your robot", w_find_hint: "The robot and this computer must be on the same Wi-Fi.",
     w_searching: "Searching…", w_manual: "Or type its address (e.g. robothead.local or 192.168.1.40)", connect: "Connect",
     w_code_title: "Enter the code", w_code_hint: "The robot is saying a 4-digit code out loud (it's also shown on its chat page).",
@@ -349,7 +365,11 @@ function connectRobot() {
     const ev = JSON.parse(m.data);
     if (ev.type === "history") { log.replaceChildren(); ev.events.forEach(render); log.scrollTop = log.scrollHeight; }
     else if (ev.type === "status") { robotStatus = Object.assign(robotStatus, ev); updateHeader(); }
-    else if (ev.type === "approve") approvalCard(ev, (answer) => ws.send(JSON.stringify({ type: "approve", id: ev.id, answer })));
+    else if (ev.type === "approve") {
+      // this computer's own tools are asked in the local card already
+      if (!(ev.computer && ev.computer === state.computer_name))
+        approvalCard(ev, (answer) => ws.send(JSON.stringify({ type: "approve", id: ev.id, answer })));
+    }
     else if (ev.type === "approved") removeApproval(ev.id);
     else if (ev.type === "cleared") log.replaceChildren();
     else render(ev);
@@ -510,6 +530,13 @@ $("btn-forget").addEventListener("click", async () => {
   if (!confirm(t("confirm_forget"))) return;
   await api("/api/forget", "POST", {}); robotConfig = null; connectRobot(); await refresh();
 });
+$("s-bg").addEventListener("change", () => api("/api/prefs", "POST", { background: $("s-bg").checked }));
+$("s-auto").addEventListener("change", async () => {
+  try { await api("/api/prefs", "POST", { autostart: $("s-auto").checked }); } catch (e) { alert(e.message); }
+  await refresh();
+});
+$("btn-quit").addEventListener("click", () => { if (confirm(t("confirm_quit"))) api("/api/quit", "POST", {}); });
+$("s-phone").addEventListener("change", () => api("/api/prefs", "POST", { phone_approval: $("s-phone").checked }));
 $("btn-cd").addEventListener("click", async () => {
   try { const r = await api("/api/claude-desktop/connect", "POST", {}); $("cd-msg").textContent = t("cd_done"); }
   catch (e) { $("cd-msg").textContent = e.message; }
@@ -521,6 +548,11 @@ function renderAll() {
   renderDiscovered(); renderMcp(); updateHeader();
   const r = state.robot;
   $("robot-info").textContent = r ? `${r.name} · ${r.host}:${r.port} · ${(state.local || {}).linked ? t("linked") : t("not_linked")} · ${((state.local || {}).tools || []).length} ${t("tools")}` : "";
+  $("s-phone").checked = state.phone_approval !== false;
+  $("s-bg").checked = state.background !== false;
+  const au = state.autostart || {};
+  $("s-auto-box").hidden = !au.supported; $("s-auto").checked = !!au.on;
+  $("quit-row").hidden = !state.has_window;
   const cd = state.claude_desktop || {};
   $("btn-cd").hidden = !cd.found;
   if (!cd.found) $("cd-msg").textContent = t("cd_missing");

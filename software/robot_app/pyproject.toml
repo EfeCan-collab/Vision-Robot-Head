@@ -25,4 +25,4 @@ robot-app = "robot_app.cli:main"
 packages = ["robot_app", "robot_app.builtin"]
 
 [tool.setuptools.package-data]
-robot_app = ["web/index.html", "web/desktop.html"]
+robot_app = ["web/*.html", "web/*.png"]

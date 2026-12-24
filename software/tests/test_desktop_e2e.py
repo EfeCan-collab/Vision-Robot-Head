@@ -151,6 +151,13 @@ async def main() -> None:
             assert saved["api_key"] == "sk-ant-test-1234", "saving the masked form must keep the key"
             print("API key saved on the robot (shown masked)")
 
+            st = (await c.get(base + "/api/state", headers=H)).json()
+            assert st["background"] is True and st["phone_approval"] is True and st["autostart"]["supported"] is False
+            await c.post(base + "/api/prefs", headers=H, json={"background": False})
+            assert (await c.get(base + "/api/state", headers=H)).json()["background"] is False
+            await c.post(base + "/api/prefs", headers=H, json={"background": True})
+            assert (await c.post(base + "/api/show", headers=H)).status_code == 200
+
             # 4. an MCP server on this computer; the robot sees its tools
             notes = {"command": PY, "args": [str(HERE / "fixtures" / "notes_server.py")],
                      "env": {"NOTES_FILE": str(tmp / "note.txt")}}
@@ -174,6 +181,46 @@ async def main() -> None:
                 await wait_ws(brain_ws, lambda e: e["type"] == "text" and e["text"] == "Done")
             assert (tmp / "note.txt").read_text() == "from the app"
             print("laptop tool ran after approval in the app window")
+
+            # 4b. the phone app: page loads without a key, pairs with the spoken code
+            page = await c.get(BRAIN + "/")
+            assert page.status_code == 200 and "manifest.webmanifest" in page.text
+            assert (await c.get(BRAIN + "/manifest.webmanifest")).json()["display"] == "standalone"
+            assert (await c.get(BRAIN + "/icon-180.png")).headers["content-type"] == "image/png"
+            async with connect(f"ws://127.0.0.1:{BRAIN_PORT}/ws?k=brain-key") as brain_ws:
+                pid = (await c.post(BRAIN + "/api/pair/start", json={"device": "iPhone"})).json()["pair_id"]
+                ev = await wait_ws(brain_ws, lambda e: e["type"] == "notice" and "Pairing code for iPhone" in e["text"])
+                r = await c.post(BRAIN + "/api/pair/finish", json={"pair_id": pid, "code": ev["text"][-4:]})
+                assert r.json()["key"] == "brain-key"
+            print("phone app pairs with the spoken code")
+
+            # 4c. approve a laptop tool from the phone; the card in the app window goes away
+            async with connect(f"ws://127.0.0.1:{BRAIN_PORT}/ws?k=brain-key") as phone_ws, \
+                    connect(f"ws://127.0.0.1:{APP_PORT}/ws?k={key}") as app_ws:
+                await wait_ws(phone_ws, lambda e: e["type"] == "status")
+                await phone_ws.send(json.dumps({"type": "chat", "text": "note this from the phone"}))
+                card = await wait_ws(phone_ws, lambda e: e["type"] == "approve")
+                assert card["name"] == "save_note" and card.get("computer"), card
+                local = await wait_ws(app_ws, lambda e: e["type"] == "approve")
+                await phone_ws.send(json.dumps({"type": "approve", "id": card["id"], "answer": "yes"}))
+                await wait_ws(app_ws, lambda e: e["type"] == "approved" and e["id"] == local["id"])
+                await wait_ws(phone_ws, lambda e: e["type"] == "text" and e["text"] == "Done")
+            print("laptop tool approved from the phone; the app window's card closed")
+
+            # 4d. answering in the app window closes the phone's card
+            (tmp / "note.txt").unlink()
+            async with connect(f"ws://127.0.0.1:{BRAIN_PORT}/ws?k=brain-key") as phone_ws, \
+                    connect(f"ws://127.0.0.1:{APP_PORT}/ws?k={key}") as app_ws:
+                await wait_ws(phone_ws, lambda e: e["type"] == "status")
+                await phone_ws.send(json.dumps({"type": "chat", "text": "again"}))
+                card = await wait_ws(phone_ws, lambda e: e["type"] == "approve")
+                local = await wait_ws(app_ws, lambda e: e["type"] == "approve")
+                await app_ws.send(json.dumps({"type": "approve", "id": local["id"], "answer": "no"}))
+                gone = await wait_ws(phone_ws, lambda e: e["type"] == "approved" and e["id"] == card["id"])
+                assert gone["answer"] == "cancelled", gone
+                await wait_ws(phone_ws, lambda e: e["type"] == "text" and e["text"] == "Done")
+            assert not (tmp / "note.txt").exists(), "a declined call must not run"
+            print("declined in the app window; the phone's card closed")
 
             # 5. Claude Desktop: import + connect, then use the bridge it was given
             cd = home / ".config" / "Claude" / "claude_desktop_config.json"

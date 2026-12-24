@@ -37,7 +37,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .brain_extras import SERVICE_TYPE
-from .companion import Companion, claude_desktop_config, load_servers
+from .companion import Companion, claude_desktop_config, clean_name, load_servers
 from .config import builtin_command, read_raw, user_config_dir, write_raw
 from .mcp_hub import McpHub
 
@@ -89,16 +89,32 @@ class Discovery:
 class DesktopCompanion(Companion):
     """Companion that asks for approval in the app window instead of the terminal."""
 
-    def __init__(self, *a, events: "Events", **kw):
+    def __init__(self, *a, events: "Events", ask_phone, **kw):
         super().__init__(*a, **kw)
         self.events = events
+        self.ask_phone = ask_phone  # () -> bool: also ask on the phone app?
 
     def say(self, text: str) -> None:
         log.info(text.strip())
         self.events.fire({"type": "log", "text": text.strip()})
 
     async def ask_user(self, server: str, tool: str, args: dict) -> str:
-        return await self.events.ask(server, tool, args)
+        """Asks in this window and, if enabled, on the phone too. The first answer wins."""
+        if not self.ask_phone() or self.ws is None:
+            return await self.events.ask(server, tool, args)
+        rid = secrets.token_hex(6)
+        local = asyncio.ensure_future(self.events.ask(server, tool, args))
+        remote = asyncio.ensure_future(self.ask_remote(rid, tool, args))
+        done, _ = await asyncio.wait({local, remote}, return_when=asyncio.FIRST_COMPLETED)
+        if local in done:
+            remote.cancel()
+            await self.cancel_remote(rid)
+            return local.result()
+        answer = remote.result()
+        if answer is None:  # the robot link dropped; keep waiting here
+            return await local
+        local.cancel()
+        return answer
 
 
 class Events:
@@ -157,7 +173,8 @@ class Runner:
                 if not robot or not hub.tools:
                     await asyncio.Event().wait()  # nothing to share; keep the servers up until restarted
                 url = f"ws://{robot['host']}:{robot['port']}/companion?k={robot['key']}"
-                self.companion = DesktopCompanion(hub, url, socket.gethostname(), False, events=self.app.events)
+                self.companion = DesktopCompanion(hub, url, socket.gethostname(), False, events=self.app.events,
+                                                  ask_phone=lambda: self.app.state.get("phone_approval", True))
                 await self.companion.run_forever()
         except asyncio.CancelledError:
             raise
@@ -189,6 +206,8 @@ class DesktopApp:
         self.events = Events()
         self.discovery = Discovery()
         self.runner = Runner(self)
+        self.window = None  # the pywebview window, when there is one
+        self.quit = lambda: None  # set by main()
 
     def save_state(self) -> None:
         write_raw(self.state_path, self.state)
@@ -225,6 +244,11 @@ class DesktopApp:
                                "connected": "robot-head" in cd_servers},
             "log": self.events.log[-20:],
             "lang": self.state.get("lang"),
+            "computer_name": clean_name(socket.gethostname()),
+            "phone_approval": self.state.get("phone_approval", True),
+            "background": self.state.get("background", True),
+            "has_window": self.window is not None,
+            "autostart": {"supported": autostart_supported(), "on": autostart_enabled()},
         })
 
     async def pair_start(self, req: Request):
@@ -342,6 +366,38 @@ class DesktopApp:
         self.save_state()
         return JSONResponse({"ok": True})
 
+    async def set_prefs(self, req: Request):
+        if not self.ok(req):
+            return Response(status_code=403)
+        body = await req.json()
+        if "phone_approval" in body:
+            self.state["phone_approval"] = bool(body["phone_approval"])
+        if "background" in body:
+            self.state["background"] = bool(body["background"])
+        if "autostart" in body and autostart_supported():
+            try:
+                set_autostart(bool(body["autostart"]))
+            except OSError as e:
+                return JSONResponse({"error": f"couldn't change Windows startup: {e}"}, status_code=500)
+        self.save_state()
+        return JSONResponse({"ok": True})
+
+    async def show(self, req: Request):
+        """A second launch of the app asks the running one to show its window."""
+        if not self.ok(req):
+            return Response(status_code=403)
+        if self.window is not None:
+            with contextlib.suppress(Exception):
+                self.window.show()
+                self.window.restore()
+        return JSONResponse({"ok": True})
+
+    async def quit_app(self, req: Request):
+        if not self.ok(req):
+            return Response(status_code=403)
+        asyncio.get_running_loop().call_later(0.3, self.quit)
+        return JSONResponse({"ok": True})
+
     async def ws(self, ws: WebSocket):
         if not self.ok(ws):
             await ws.close(code=4403)
@@ -381,8 +437,61 @@ class DesktopApp:
             Route("/api/local/import-claude-desktop", self.import_claude_desktop, methods=["POST"]),
             Route("/api/claude-desktop/connect", self.connect_claude_desktop, methods=["POST"]),
             Route("/api/lang", self.set_lang, methods=["POST"]),
+            Route("/api/prefs", self.set_prefs, methods=["POST"]),
+            Route("/api/show", self.show, methods=["POST"]),
+            Route("/api/quit", self.quit_app, methods=["POST"]),
             WebSocketRoute("/ws", self.ws),
         ], lifespan=lifespan)
+
+
+# ------------------------------------------------ autostart / one instance ---
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def autostart_supported() -> bool:
+    """Start-with-Windows works for the packaged RobotHead.exe."""
+    return sys.platform == "win32" and getattr(sys, "frozen", False)
+
+
+def autostart_enabled() -> bool:
+    if not autostart_supported():
+        return False
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            winreg.QueryValueEx(k, "RobotHead")
+            return True
+    except OSError:
+        return False
+
+
+def set_autostart(on: bool) -> None:
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if on:
+            winreg.SetValueEx(k, "RobotHead", 0, winreg.REG_SZ, f'"{sys.executable}" app --hidden')
+        else:
+            with contextlib.suppress(OSError):
+                winreg.DeleteValue(k, "RobotHead")
+
+
+def _instance_file() -> Path:
+    return user_config_dir() / "instance.json"
+
+
+def show_running_instance() -> bool:
+    """If the app is already running, bring its window up and return True."""
+    info = read_raw(_instance_file()) if _instance_file().exists() else {}
+    if not info.get("port"):
+        return False
+    try:
+        r = httpx2.post(f"http://127.0.0.1:{info['port']}/api/show", headers={"X-App-Key": info.get("key", "")},
+                        timeout=2)
+        return r.status_code == 200
+    except Exception:
+        return False
 
 
 def _free_port() -> int:
@@ -394,17 +503,29 @@ def _free_port() -> int:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="robot_app app")
     p.add_argument("--browser", action="store_true", help="open in the web browser instead of an app window")
+    p.add_argument("--hidden", action="store_true", help="start in the background (used when starting with Windows)")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--no-open", action="store_true", help="don't open anything (for tests)")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.WARNING)
 
+    if not args.no_open and show_running_instance():
+        return  # already running: its window was brought up
+
     key = secrets.token_urlsafe(16)
     port = args.port or _free_port()
     url = f"http://127.0.0.1:{port}/?k={key}"
     app = DesktopApp(key)
     server = uvicorn.Server(uvicorn.Config(app.asgi(), host="127.0.0.1", port=port, log_level="warning"))
+
+    def quit_all() -> None:
+        server.should_exit = True
+        if app.window is not None:
+            with contextlib.suppress(Exception):
+                app.window.destroy()
+
+    app.quit = quit_all
 
     if args.no_open:
         print(url, flush=True)
@@ -415,19 +536,55 @@ def main(argv: list[str] | None = None) -> None:
     thread.start()
     while not server.started:
         time.sleep(0.05)
-
-    if not args.browser:
-        try:
-            import webview  # pywebview: a native window (Edge WebView2 on Windows)
-
-            webview.create_window("Robot Head", url, width=1100, height=760, min_size=(420, 560))
-            webview.start()
-            server.should_exit = True
-            thread.join(timeout=5)
+    write_raw(_instance_file(), {"port": port, "key": key})
+    try:
+        if not args.browser and _run_window(app, url, args.hidden):
             return
-        except Exception as e:
-            print(f"Couldn't open an app window ({e!r}); opening the browser instead.", file=sys.stderr)
+        _run_browser(url, thread, server)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+        with contextlib.suppress(OSError):
+            if read_raw(_instance_file()).get("port") == port:
+                _instance_file().unlink()
 
+
+def _run_window(app: DesktopApp, url: str, hidden: bool) -> bool:
+    try:
+        import webview  # pywebview: a native window (Edge WebView2 on Windows)
+    except Exception as e:
+        print(f"Couldn't open an app window ({e!r}); opening the browser instead.", file=sys.stderr)
+        return False
+    window = webview.create_window("Robot Head", url, width=1100, height=760, min_size=(420, 560), hidden=hidden)
+    app.window = window
+    quitting = {"now": False}
+    inner_quit = app.quit
+
+    def quit_all() -> None:
+        quitting["now"] = True
+        inner_quit()
+
+    app.quit = quit_all
+
+    def on_closing():
+        # "keep running in the background": closing only hides the window, so the robot
+        # can still use this computer's MCP servers. Opening RobotHead again shows it.
+        if app.state.get("background", True) and not quitting["now"]:
+            window.hide()
+            return False
+        return True
+
+    window.events.closing += on_closing
+    try:
+        webview.start()
+    except Exception as e:
+        print(f"Couldn't open an app window ({e!r}); opening the browser instead.", file=sys.stderr)
+        app.window = None
+        return False
+    return True
+
+
+def _run_browser(url: str, thread: threading.Thread, server) -> None:
     import webbrowser
 
     if sys.platform == "win32":  # the packaged app hides its console; show it so it can be closed
@@ -438,6 +595,7 @@ def main(argv: list[str] | None = None) -> None:
     webbrowser.open(url)
     print(f"Robot Head is running at {url}\nClose this window to quit.")
     try:
-        thread.join()
+        while thread.is_alive():
+            thread.join(0.5)
     except KeyboardInterrupt:
         server.should_exit = True
