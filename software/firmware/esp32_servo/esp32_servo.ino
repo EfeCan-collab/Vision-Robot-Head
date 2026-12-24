@@ -24,8 +24,8 @@
 //   12 = right mouth corner      (0x40 ch 11)
 //   13 = left mouth corner       (0x40 ch 12)
 //   14 = upper lip               (0x40 ch 13)
-//   15..20 = neck S1..S6 MG996R  (0x41 ch 0..5)   only when NECK_ENABLED
-//   21 = head yaw S7 MG996R      (0x41 ch 6)      only when NECK_ENABLED
+//   15..20 = neck S1..S6 MG996R  (0x41 ch 0..5)   only after NECK 1
+//   21 = head yaw S7 MG996R      (0x41 ch 6)      only after NECK 1
 //   fan (AO3400 gate)            (0x40 ch 15)     FAN 0|1, on/off only
 //
 // Face limits come from the head simulation (servo horn range around the
@@ -37,7 +37,9 @@
 //   PING                    -> OK PONG pca1=<0x40 ok> pca2=<0x41 ok> neck=<0|1>
 //   S <id> <deg> [ms]       move one servo (eased over ms, default 0 = immediate)
 //   M <ms> <id>:<deg> ...   move several servos together over ms
-//   HOME [ms]               every enabled servo to its home angle (90)
+//   HOME [ms]               face servos to their home angle (90); never the neck
+//   NECK 0|1                neck off (limp, ids 15..21 refused) / on. The Pi
+//                           turns it on only when its calibration allows it
 //   RELAX                   stop sending pulses (servos go limp, fan stays)
 //   GET                     -> OK <deg0> <deg1> ... <deg21>
 //   FAN 0|1                 head fan off / on
@@ -76,10 +78,12 @@ static const uint16_t PULSE_MIN_US = 500;   // pulse at 0 deg
 static const uint16_t PULSE_MAX_US = 2500;  // pulse at 180 deg (90 deg = 1500 us)
 
 // The Stewart neck must only move in poses that come from its inverse
-// kinematics (rod joints bind otherwise). Keep this false until the Pi side
-// sends IK poses and the neck trims are measured. While false, neck ids are
-// refused and the neck servos get no pulses at all.
-static const bool NECK_ENABLED = false;
+// kinematics (rod joints bind otherwise). The Pi computes them (robot_head/
+// neck.py) and sends "NECK 1" only when calibration.json says the neck trims
+// are measured. Until then neck ids are refused and the neck gets no pulses.
+// Set NECK_ALLOWED to false to lock the neck out completely.
+static const bool NECK_ALLOWED = true;
+static bool neckOn = false;
 
 struct ServoDef {
   uint8_t board;     // 0 = PCA 0x40 (MG90S), 1 = PCA 0x41 (MG996R)
@@ -115,7 +119,7 @@ static const ServoDef SERVOS[NUM_SERVOS] = {
 };
 
 static bool servoEnabled(int id) {
-  return NECK_ENABLED || id < FIRST_NECK_ID;
+  return neckOn || id < FIRST_NECK_ID;
 }
 
 // ----------------------------------------------------------------- state ---
@@ -174,6 +178,14 @@ static void relaxAll() {
     }
   }
   relaxed = true;
+}
+
+static void neckOff() {
+  for (int id = FIRST_NECK_ID; id < NUM_SERVOS; id++) {
+    motion[id].durationMs = 0;
+    motion[id].targetDeg = currentDeg[id];
+    if (boardOk[SERVOS[id].board]) pca[SERVOS[id].board].setPWM(SERVOS[id].channel, 0, 4096);
+  }
 }
 
 static bool fanOn = false;
@@ -255,12 +267,12 @@ static void handleLine(String line) {
 
   if (cmd == "PING") {
     reply(String("OK PONG pca1=") + (boardOk[0] ? "1" : "0") + " pca2=" + (boardOk[1] ? "1" : "0") +
-          " neck=" + (NECK_ENABLED ? "1" : "0"));
+          " neck=" + (neckOn ? "1" : "0"));
   } else if (cmd == "S") {
     if (n < 3) { reply("ERR usage: S <id> <deg> [ms]"); return; }
     int id = tok[1].toInt();
     if (id < 0 || id >= NUM_SERVOS) { reply("ERR bad id"); return; }
-    if (!servoEnabled(id)) { reply("ERR neck disabled (NECK_ENABLED false)"); return; }
+    if (!servoEnabled(id)) { reply("ERR neck disabled (send NECK 1)"); return; }
     float deg = tok[2].toFloat();
     uint32_t ms = (n >= 4) ? (uint32_t)tok[3].toInt() : 0;
     startMove(id, deg, ms);
@@ -273,7 +285,7 @@ static void handleLine(String line) {
       if (c < 0) { reply("ERR bad pair " + tok[i]); return; }
       int id = tok[i].substring(0, c).toInt();
       if (id < 0 || id >= NUM_SERVOS) { reply("ERR bad id " + tok[i]); return; }
-      if (!servoEnabled(id)) { reply("ERR neck disabled (NECK_ENABLED false)"); return; }
+      if (!servoEnabled(id)) { reply("ERR neck disabled (send NECK 1)"); return; }
     }
     for (int i = 2; i < n; i++) {
       int c = tok[i].indexOf(':');
@@ -282,8 +294,8 @@ static void handleLine(String line) {
     reply("OK M");
   } else if (cmd == "HOME") {
     uint32_t ms = (n >= 2) ? (uint32_t)tok[1].toInt() : 500;
-    for (int id = 0; id < NUM_SERVOS; id++)
-      if (servoEnabled(id)) startMove(id, SERVOS[id].homeDeg, ms);
+    // The neck is left alone: a joint-space move to 90 is not an IK pose.
+    for (int id = 0; id < FIRST_NECK_ID; id++) startMove(id, SERVOS[id].homeDeg, ms);
     reply("OK HOME");
   } else if (cmd == "RELAX") {
     relaxAll();
@@ -297,6 +309,14 @@ static void handleLine(String line) {
     for (int id = 0; id < NUM_SERVOS; id++)
       s += " " + String(id) + ":" + String(SERVOS[id].minDeg, 0) + ":" + String(SERVOS[id].maxDeg, 0);
     reply(s);
+  } else if (cmd == "NECK") {
+    if (n >= 2) {
+      bool on = tok[1].toInt() != 0;
+      if (on && !NECK_ALLOWED) { reply("ERR neck locked out in firmware (NECK_ALLOWED)"); return; }
+      if (!on && neckOn) neckOff();
+      neckOn = on;
+    }
+    reply(String("OK NECK ") + (neckOn ? "1" : "0"));
   } else if (cmd == "FAN") {
     if (n < 2) { reply(String("OK FAN ") + (fanOn ? "1" : "0")); return; }
     setFan(tok[1].toInt() != 0);

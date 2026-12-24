@@ -9,7 +9,7 @@ import time
 log = logging.getLogger(__name__)
 
 NUM_SERVOS = 22
-FIRST_NECK_ID = 15  # 15..20 neck S1..S6, 21 head yaw S7 (firmware refuses them until NECK_ENABLED)
+FIRST_NECK_ID = 15  # 15..20 neck S1..S6, 21 head yaw S7 (firmware refuses them until "NECK 1")
 # Must match SERVOS[] in firmware/esp32_servo/esp32_servo.ino
 FIRMWARE_LIMITS = [
     (72.0, 108.0),                    # 0 jaw
@@ -95,6 +95,7 @@ class SimLink(ServoLink):
 
     def __init__(self) -> None:
         self.positions = list(self.HOME)
+        self.neck = False
         self._lock = threading.Lock()
 
     def command(self, line: str, timeout: float = 1.0) -> str:
@@ -104,7 +105,11 @@ class SimLink(ServoLink):
         cmd = parts[0].upper()
         with self._lock:
             if cmd == "PING":
-                return "OK PONG pca1=sim pca2=sim neck=0"
+                return f"OK PONG pca1=sim pca2=sim neck={int(self.neck)}"
+            if cmd == "NECK":
+                if len(parts) > 1:
+                    self.neck = parts[1] != "0"
+                return f"OK NECK {int(self.neck)}"
             if cmd == "S":
                 sid, deg = int(parts[1]), float(parts[2])
                 self._set(sid, deg)
@@ -116,7 +121,7 @@ class SimLink(ServoLink):
                 log.debug("sim servos: %s", " ".join(f"{p:.0f}" for p in self.positions))
                 return "OK M"
             if cmd == "HOME":
-                self.positions = list(self.HOME)
+                self.positions[:FIRST_NECK_ID] = self.HOME[:FIRST_NECK_ID]
                 return "OK HOME"
             if cmd == "RELAX":
                 return "OK RELAX"
@@ -137,7 +142,7 @@ class SimLink(ServoLink):
     def _set(self, sid: int, deg: float) -> None:
         if not 0 <= sid < NUM_SERVOS:
             raise LinkError(f"ERR bad id {sid}")
-        if sid >= FIRST_NECK_ID:
-            raise LinkError("ERR neck disabled (NECK_ENABLED false)")
+        if sid >= FIRST_NECK_ID and not self.neck:
+            raise LinkError("ERR neck disabled (send NECK 1)")
         lo, hi = self.LIMITS[sid]
         self.positions[sid] = max(lo, min(hi, deg))

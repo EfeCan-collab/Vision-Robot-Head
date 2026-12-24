@@ -95,6 +95,26 @@ the defaults are only a guess: for the brows and mouth corners, `+` must mean
 raised / smiling on both sides. Check each one with its linkage loose first,
 the jaw especially (MG996R).
 
+### Neck (Stewart platform + head yaw S7)
+
+The neck stays off until you trim it. With the rods unhooked from the cranks:
+
+```bash
+sudo systemctl stop robot-head
+cd ~/robothead && venv/bin/python -m robot_head calibrate
+> neck on
+> leg 1        # then + - ++ -- until the crank is level; same for leg 2..6
+> yaw          # + - until the head looks straight ahead
+> save
+```
+
+Hook the rods back on, set `"enabled": true` under `"neck"` in
+`~/robothead/calibration.json`, and start the service again. Check the
+directions once with the chat page ("nod", "tilt your head right"): if the head
+tips the wrong way, flip `pitch_sign`, `roll_sign` or `yaw.sign`. If a bigger
+pulse lowers the crank instead of raising it, set `servo_sign` to -1. Measure
+the horn height h and set `horn_offset` to h − 3.0.
+
 ## 4. Talk to it
 
 * **By voice:** say the wake word, for example *"Robot, what's on my calendar
@@ -207,8 +227,12 @@ Servo ids (v0.3, InMoov head + Stewart neck, two PCA9685 boards):
 | 21 | head yaw S7 MG996R | 0x41 ch 6 |
 | fan | head fan (AO3400), `FAN 0/1` | 0x40 ch 15 |
 
-The neck ids are refused until `NECK_ENABLED` is set in the firmware: the
-Stewart neck must only get poses from its inverse kinematics.
+`NECK 0|1` turns the neck off/on. The neck ids are refused while it is off,
+and `HOME` never moves the neck: the Stewart neck must only get poses from its
+inverse kinematics (`robot_head/neck.py`, ported from `stewart_ik_sw.py`). The
+Pi sends `NECK 1` only when `neck.enabled` is true in `calibration.json`, and it
+moves the neck in small pose steps that each pass the IK check (servo ±60°,
+rod ends 18°).
 
 ## Optional extras already in the code
 

@@ -8,6 +8,7 @@ servo angles:
   brows (inner, outer): -1 (lowered) .. +1 (raised)
   smile: -1 (corners down) .. +1 (corners up)
   lip (upper lip): -1 (down) .. +1 (raised, sneer)
+  neck (see neck.py): pitch / roll in degrees, yaw in degrees (S7), lift in mm
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from importlib import resources
 from pathlib import Path
 
 from .link import ServoLink
+from .neck import Neck, NeckPose
 
 log = logging.getLogger(__name__)
 
@@ -43,8 +45,17 @@ EXPRESSIONS: dict[str, dict] = {
     "scared":     {"lids": (1.0, 1.0),   "gaze": (-0.3, 0.0),  "jaw": 0.4,  "brows": (1.0, 0.4),   "smile": -0.5, "lip": 0.2},
 }
 
+# Neck part of each expression: (pitch, roll) in degrees, + pitch = head down, + roll = tilt to the robot's right.
+# Only used when the neck is on; small on purpose (the IK box is +-12 deg).
+NECK_EXPRESSIONS: dict[str, tuple[float, float]] = {
+    "neutral": (0, 0), "happy": (-3, 0), "excited": (-5, 0), "surprised": (-5, 0), "curious": (0, 8),
+    "thinking": (-4, -6), "confused": (0, 9), "sleepy": (7, 3), "bored": (5, -4), "suspicious": (2, -5),
+    "angry": (4, 0), "sad": (9, 0), "shy": (7, 5), "scared": (-3, 0),
+}
+
 GESTURES = ["wink_left", "wink_right", "eye_roll", "look_around", "shake_no", "laugh", "double_blink", "nod_eyes",
-            "raise_eyebrow", "frown", "smirk"]
+            "raise_eyebrow", "frown", "smirk", "nod_yes", "shake_head", "tilt_head"]
+NECK_GESTURES = {"nod_yes", "shake_head", "tilt_head"}
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
@@ -74,6 +85,7 @@ class Head:
     def __init__(self, link: ServoLink, calibration: dict):
         self.link = link
         self.cal = calibration
+        self.neck = Neck(link, calibration.get("neck"))
         self.state = HeadState()
         self._lock = threading.RLock()
         self._idle_thread: threading.Thread | None = None
@@ -159,6 +171,11 @@ class Head:
             self.link.move(t, ms)
             self.state.smile = _clamp(smile, -1, 1)
 
+    def move_neck(self, pitch: float = 0.0, roll: float = 0.0, yaw: float = 0.0, lift: float = 0.0,
+                  ms: int = 600) -> NeckPose:
+        with self._lock:
+            return self.neck.move(NeckPose(pitch, roll, yaw, lift), ms=ms)
+
     def expression(self, name: str, intensity: float = 1.0, ms: int = 300) -> None:
         """Blend from neutral toward an expression. intensity 0 = neutral, 1 = full."""
         if name not in EXPRESSIONS:
@@ -175,6 +192,9 @@ class Head:
         self.set_jaw(mix(n["jaw"], e["jaw"]), ms=ms)
         self.set_brows(mix(n["brows"][0], e["brows"][0]), mix(n["brows"][1], e["brows"][1]), ms=ms)
         self.set_mouth(mix(n["smile"], e["smile"]), mix(n["lip"], e["lip"]), ms=ms)
+        if self.neck.enabled:
+            pitch, roll = NECK_EXPRESSIONS.get(name, (0, 0))
+            self.neck.move(NeckPose(pitch * k, roll * k, self.neck.pose.yaw, 0.0), ms=max(ms, 400))
         self.state.expression = name
 
     def _wink(self, side: str) -> None:
@@ -187,6 +207,8 @@ class Head:
     def gesture(self, name: str) -> None:
         """Short animations built from the eyes, lids, brows, mouth and jaw."""
         self.pause_idle(4.0)
+        if name in NECK_GESTURES and not self.neck.enabled:
+            raise ValueError(f"{name} needs the neck, which is off; use nod_eyes or shake_no instead")
         gx, gy = self.state.gaze
         if name == "wink_left":
             self._wink("left")
@@ -240,13 +262,28 @@ class Head:
             self.set_mouth(sm, ms=150, smile_left=0.9)
             time.sleep(0.9)
             self.set_mouth(sm, ms=250)
+        elif name in NECK_GESTURES:
+            p0 = self.neck.pose
+            if name == "nod_yes":
+                seq = [NeckPose(9, p0.roll, p0.yaw), NeckPose(-3, p0.roll, p0.yaw)] * 2
+            elif name == "shake_head":
+                seq = [NeckPose(p0.pitch, p0.roll, y) for y in (-20, 20, -15, 10)]
+            else:
+                seq = [NeckPose(p0.pitch, 10, p0.yaw)]
+            for p in seq:
+                self.neck.move(p, ms=260 if name != "tilt_head" else 400)
+            if name == "tilt_head":
+                time.sleep(1.0)
+            self.neck.move(p0, ms=350)
         else:
             raise ValueError(f"unknown gesture {name!r}; choose from {', '.join(GESTURES)}")
 
     def home(self) -> None:
         with self._lock:
-            self.link.home(500)
+            self.link.home(500)  # face only; the firmware never homes the neck in joint space
             self.state = HeadState()
+            if self.neck.enabled:
+                self.neck.move(NeckPose(), ms=800)
 
     def relax(self) -> None:
         self.stop_idle()
@@ -261,6 +298,9 @@ class Head:
             "brows": {"inner": round(s.brows[0], 2), "outer": round(s.brows[1], 2)},
             "mouth": {"smile": round(s.smile, 2), "lip": round(s.lip, 2)},
             "expression": s.expression,
+            "neck": ({"pitch": round(self.neck.pose.pitch, 1), "roll": round(self.neck.pose.roll, 1),
+                      "yaw": round(self.neck.pose.yaw, 1), "lift": round(self.neck.pose.lift, 1)}
+                     if self.neck.enabled else "off"),
             "idle_motion": self.idle_running,
             "controller": self.link.ping(),
         }

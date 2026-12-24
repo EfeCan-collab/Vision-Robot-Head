@@ -1,18 +1,130 @@
 {
-  "_comment": "Servo angles in degrees (90 = neutral). Copy to calibration.json and tune with `python -m robot_head calibrate` BEFORE closing the head: left and right are mirrored, so check which way each servo moves and flip `invert` or swap open/closed. Axis joints: +1 = right / up / raised / smiling. The firmware clamps every joint to its simulated range no matter what is written here.",
-  "jaw":             {"id": 0,  "closed": 90, "open": 106},
-  "right_eye_x":     {"id": 1,  "center": 90, "min": 68, "max": 112, "invert": false},
-  "left_eye_x":      {"id": 2,  "center": 90, "min": 68, "max": 112, "invert": false},
-  "eyes_y":          {"id": 3,  "center": 90, "min": 72, "max": 108, "invert": false},
-  "right_lid_up":    {"id": 4,  "open": 90, "closed": 106},
-  "right_lid_low":   {"id": 5,  "open": 90, "closed": 78},
-  "left_lid_up":     {"id": 6,  "open": 90, "closed": 74},
-  "left_lid_low":    {"id": 7,  "open": 90, "closed": 102},
-  "right_brow_in":   {"id": 8,  "center": 90, "min": 65, "max": 115, "invert": false},
-  "right_brow_out":  {"id": 9,  "center": 90, "min": 65, "max": 115, "invert": false},
-  "left_brow_in":    {"id": 10, "center": 90, "min": 65, "max": 115, "invert": true},
-  "left_brow_out":   {"id": 11, "center": 90, "min": 65, "max": 115, "invert": true},
-  "right_mouth":     {"id": 12, "center": 90, "min": 66, "max": 114, "invert": false},
-  "left_mouth":      {"id": 13, "center": 90, "min": 66, "max": 114, "invert": true},
-  "upper_lip":       {"id": 14, "center": 90, "min": 84, "max": 101, "invert": false}
+  "_comment": "Servo angles in degrees (90 = neutral). Copy to calibration.json and tune with `python -m robot_head calibrate` BEFORE closing the head: left and right are mirrored, so check which way each servo moves and flip `invert` or swap open/closed. Axis joints: +1 = right / up / raised / smiling. The firmware clamps every joint to its simulated range no matter what is written here. Neck: trim each leg with `neck on` / `leg <n>` in the calibrate tool (rods unhooked), check pitch_sign / roll_sign / yaw sign, then set neck.enabled to true.",
+  "jaw": {
+    "id": 0,
+    "closed": 90,
+    "open": 106
+  },
+  "right_eye_x": {
+    "id": 1,
+    "center": 90,
+    "min": 68,
+    "max": 112,
+    "invert": false
+  },
+  "left_eye_x": {
+    "id": 2,
+    "center": 90,
+    "min": 68,
+    "max": 112,
+    "invert": false
+  },
+  "eyes_y": {
+    "id": 3,
+    "center": 90,
+    "min": 72,
+    "max": 108,
+    "invert": false
+  },
+  "right_lid_up": {
+    "id": 4,
+    "open": 90,
+    "closed": 106
+  },
+  "right_lid_low": {
+    "id": 5,
+    "open": 90,
+    "closed": 78
+  },
+  "left_lid_up": {
+    "id": 6,
+    "open": 90,
+    "closed": 74
+  },
+  "left_lid_low": {
+    "id": 7,
+    "open": 90,
+    "closed": 102
+  },
+  "right_brow_in": {
+    "id": 8,
+    "center": 90,
+    "min": 65,
+    "max": 115,
+    "invert": false
+  },
+  "right_brow_out": {
+    "id": 9,
+    "center": 90,
+    "min": 65,
+    "max": 115,
+    "invert": false
+  },
+  "left_brow_in": {
+    "id": 10,
+    "center": 90,
+    "min": 65,
+    "max": 115,
+    "invert": true
+  },
+  "left_brow_out": {
+    "id": 11,
+    "center": 90,
+    "min": 65,
+    "max": 115,
+    "invert": true
+  },
+  "right_mouth": {
+    "id": 12,
+    "center": 90,
+    "min": 66,
+    "max": 114,
+    "invert": false
+  },
+  "left_mouth": {
+    "id": 13,
+    "center": 90,
+    "min": 66,
+    "max": 114,
+    "invert": true
+  },
+  "upper_lip": {
+    "id": 14,
+    "center": 90,
+    "min": 84,
+    "max": 101,
+    "invert": false
+  },
+  "neck": {
+    "enabled": false,
+    "ids": [
+      15,
+      16,
+      17,
+      18,
+      19,
+      20
+    ],
+    "servo_sign": 1,
+    "trim_us": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "horn_offset": 0.0,
+    "pitch_sign": 1,
+    "roll_sign": 1,
+    "yaw": {
+      "id": 21,
+      "center": 90,
+      "sign": 1,
+      "limit": 75
+    },
+    "max_pitch": 12.0,
+    "max_roll": 12.0,
+    "max_lift": 5.0
+  }
 }

@@ -33,8 +33,8 @@ log = logging.getLogger("robot_head")
 INSTRUCTIONS = """\
 You are embodied in a physical robot head (InMoov-style) with two moving eyes,
 eyelids, eyebrows (inner and outer part on each side), mouth corners, an upper
-lip, a jaw, a camera behind the forehead and a speaker. The neck does not move
-yet, so emotion comes from the face and your voice.
+lip, a jaw, a camera behind the forehead and a speaker, on a motorized neck
+(nod/tilt platform plus head turn) when it is switched on (`head_status` says).
 
 Talk like a person, not an assistant: short spoken sentences, contractions,
 natural reactions ("oh!", "hmm", "ha"). Pass the matching `emotion` to `speak`
@@ -126,6 +126,16 @@ def build_server(head: Head, camera: Camera, voice: Voice, clock: AlarmClock,
         head.pause_idle(6)
         await _run(head.set_mouth, smile, upper_lip)
         return f"mouth smile={head.state.smile:.2f} upper_lip={head.state.lip:.2f}"
+
+    @mcp.tool()
+    async def move_neck(pitch: float = 0.0, roll: float = 0.0, yaw: float = 0.0, lift: float = 0.0) -> str:
+        """Move the head on its neck. pitch: degrees, + = look down, - = look up (about +-12).
+        roll: degrees, + = tilt toward your right shoulder (about +-12). yaw: degrees, + = turn to your
+        right (up to 75). lift: mm, + = up (about +-5). 0,0,0,0 is straight. Expressions move the neck a
+        little by themselves; combine with `look` for a natural glance."""
+        head.pause_idle(6)
+        p = await _run(head.move_neck, pitch, roll, yaw, lift)
+        return f"neck pitch={p.pitch:.1f} roll={p.roll:.1f} yaw={p.yaw:.1f} lift={p.lift:.1f}"
 
     @mcp.tool(description=f"Show a facial expression. name is one of: {', '.join(EXPRESSIONS)}. "
                           "intensity 0..1 blends from neutral (0.3 subtle, 1 full).")
@@ -267,6 +277,10 @@ def main(argv: list[str] | None = None) -> None:
     log.info("servo controller: %s", link.ping())
     head = Head(link, load_calibration(args.calibration))
     head.home()
+    try:
+        log.info("neck: %s", "on" if head.neck.enable() else "off (neck.enabled is false in the calibration)")
+    except Exception:
+        log.exception("could not turn the neck on; running with the face only")
     if not args.no_idle:
         head.start_idle()
     camera = Camera(args.camera_cmd, simulate=args.sim)
