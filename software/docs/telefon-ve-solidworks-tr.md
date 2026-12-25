@@ -5,7 +5,7 @@ Robot (Pi'deki beyin) evdeki bilgisayarına bağlanır ve oradaki SolidWorks
 MCP'si ile çizer.
 
 ```
-telefon (web app) ──Tailscale/Wi-Fi──► robot (Pi, beyin) ──► evdeki PC (RobotHead.exe) ──► SolidWorks MCP ──► SolidWorks
+telefon (web app) ──Cloudflare aracısı / Wi-Fi──► robot (Pi, beyin) ──► evdeki PC (RobotHead.exe) ──► SolidWorks MCP ──► SolidWorks
 ```
 
 ## 1. Telefon uygulaması (ücretsiz)
@@ -27,14 +27,42 @@ Hesaplar sadece robotta saklanır (şifreler karma olarak). Robotun cevabı
 yazılırken telefonda kelime kelime görünür. Bilgisayardan gelen görseller
 (ör. SolidWorks ekran görüntüsü) sohbette çıkar, dokununca büyür.
 
-## 2. Evden uzaktayken: Tailscale (ücretsiz)
+## 2. Evden uzaktayken: Cloudflare aracısı (ücretsiz)
 
-1. Pi'ye kur: `curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`
-2. Telefona App Store'dan **Tailscale**'i kur ve aynı hesapla giriş yap.
-3. Telefonda robotu Tailscale adıyla aç, örneğin `http://robothead:8790`.
-   Bunu da ana ekrana ekle (evdeki adresten ayrı bir kısayol olur).
+Robot, Cloudflare'deki kendi aracısına sürekli bağlı kalır. Telefon de
+dışarıdan bu aracıya bağlanır. Port açmana veya telefona bir şey kurmana
+gerek yok. Hesaplar, API anahtarı ve sohbet robotta kalır; aracı sadece
+mesajları taşır.
 
-Port açmaya gerek yok, trafik şifreli gider.
+**Bir kerelik kurulum** (bilgisayarında, Node.js kurulu olmalı):
+
+1. [dash.cloudflare.com](https://dash.cloudflare.com) adresinden ücretsiz
+   hesap aç. **Workers & Pages** sayfasını bir kez açıp bir `workers.dev`
+   alt alan adı seç.
+2. Projenin `relay` klasöründe şu komutları çalıştır:
+   ```bat
+   npm install
+   npx wrangler login
+   npx wrangler deploy
+   ```
+   `wrangler login` tarayıcıyı açar, Cloudflare'e giriş yaparsın. `deploy`
+   sonunda `https://robothead-relay.<senin-adın>.workers.dev` adresini yazar.
+3. Bu adresi masaüstü uygulamasında **Ayarlar → Uzaktan erişim** kısmına
+   yapıştır (ya da robotun `config.json` dosyasına
+   `"relay": {"url": "https://..."}` olarak ekle).
+4. Uygulama telefon linkini ve bir QR kod gösterir. Telefonun kamerasıyla
+   QR'ı okut, açılan sayfada giriş yap ve **Ana Ekrana Ekle**'ye bas. Bu link
+   hem evde hem dışarıda çalışır.
+
+**Hız:** Aracı Doğu Avrupa'da duruyor. Türkiye'den mesaj başına genelde
+birkaç on milisaniye ekler. Asıl bekleme Claude'un düşünme süresi; cevap
+yazılırken kelime kelime göründüğü için yavaşlık hissedilmez.
+
+**Ücretsiz limit:** Günde 100.000 istek. Robottan gelen sohbet mesajları 20'de
+1 sayıldığı için normal bir günde bunun küçük bir kısmı kullanılır.
+
+İstersen Cloudflare yerine Tailscale da kullanabilirsin: Pi'ye ve telefona
+Tailscale kur, robotu `http://robothead:8790` adresiyle aç.
 
 ## 3. Evdeki bilgisayar
 
