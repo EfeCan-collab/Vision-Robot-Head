@@ -17,6 +17,8 @@ from pathlib import Path
 
 import anyio
 import uvicorn
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -27,13 +29,15 @@ from .head import EXPRESSIONS, GESTURES, Head, load_calibration
 from .ir import IrRemote
 from .link import SerialLink, SimLink
 from .media import DEFAULT_CAMERA_CMD, DEFAULT_PLAY_CMD, DEFAULT_TTS_CMD, Camera, Voice
+from .settings import RobotSettings
 
 log = logging.getLogger("robot_head")
 
 INSTRUCTIONS = """\
 You are embodied in a physical robot head (InMoov-style) with two moving eyes,
-eyelids, a jaw, a camera behind the forehead and a speaker. It has no neck
-motors, so all emotion comes from the eyes, eyelids, jaw and your voice.
+eyelids, eyebrows (inner and outer part on each side), mouth corners, an upper
+lip, a jaw, a camera behind the forehead and a speaker, on a motorized neck
+(nod/tilt platform plus head turn) when it is switched on (`head_status` says).
 
 Talk like a person, not an assistant: short spoken sentences, contractions,
 natural reactions ("oh!", "hmm", "ha"). Pass the matching `emotion` to `speak`
@@ -46,6 +50,12 @@ are announced out loud; call `get_time` before setting one if unsure of the time
 """
 
 
+RING_INTRO = {
+    "en": {"timer": "Time's up!", "reminder": "Reminder:", "alarm": "Alarm!"},
+    "tr": {"timer": "Süre doldu!", "reminder": "Hatırlatma:", "alarm": "Alarm!"},
+}
+
+
 async def _run(fn, *args):
     """Runs blocking hardware code in a thread; errors go back to the AI as readable text."""
     try:
@@ -56,8 +66,22 @@ async def _run(fn, *args):
 
 
 def build_server(head: Head, camera: Camera, voice: Voice, clock: AlarmClock,
-                 ir: IrRemote | None = None) -> MCPServer:
-    mcp = MCPServer("robot-head", instructions=INSTRUCTIONS, version="0.2.0")
+                 ir: IrRemote | None = None, settings: RobotSettings | None = None) -> MCPServer:
+    mcp = MCPServer("robot-head", instructions=INSTRUCTIONS, version="0.3.0")
+
+    if settings is not None:
+        # Not an MCP tool on purpose: only the owner's app may switch the camera on.
+        @mcp.custom_route("/settings", methods=["GET", "PUT"])
+        async def robot_settings(request: Request) -> JSONResponse:
+            if request.method == "GET":
+                return JSONResponse(settings.describe())
+            try:
+                return JSONResponse(await anyio.to_thread.run_sync(settings.update, await request.json()))
+            except (ValueError, TypeError, AttributeError) as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+            except Exception as e:  # e.g. the voice download failed
+                log.exception("settings update failed")
+                return JSONResponse({"error": f"could not apply the settings: {e!r}"}, status_code=502)
 
     if ir is not None:
         @mcp.tool()
@@ -103,10 +127,38 @@ def build_server(head: Head, camera: Camera, voice: Voice, clock: AlarmClock,
 
     @mcp.tool()
     async def set_jaw(openness: float) -> str:
-        """Open the jaw, 0 = closed .. 1 = fully open (mechanically limited to 15 degrees). `speak` moves the jaw by itself."""
+        """Open the jaw, 0 = closed .. 1 = fully open (mechanically limited to about 18 degrees). `speak` moves the jaw by itself."""
         head.pause_idle(6)
         await _run(head.set_jaw, openness)
         return f"jaw={head.state.jaw:.2f}"
+
+    @mcp.tool()
+    async def set_eyebrows(inner: float, outer: float | None = None, side: str = "both") -> str:
+        """Move the eyebrows. inner/outer: -1 lowered .. 0 neutral .. 1 raised (outer defaults to inner).
+        side: "both", "left" or "right". Inner down + outer up = angry; inner up + outer down = sad/worried."""
+        head.pause_idle(6)
+        if side not in ("both", "left", "right"):
+            raise ToolError("side must be both, left or right")
+        await _run(head.set_brows, inner, outer, side)
+        return f"eyebrows side={side} inner={inner:.2f} outer={outer if outer is not None else inner:.2f}"
+
+    @mcp.tool()
+    async def set_mouth(smile: float, upper_lip: float = 0.0) -> str:
+        """Mouth corners and upper lip. smile: -1 corners down .. 0 neutral .. 1 big smile.
+        upper_lip: -1 down .. 1 raised (a sneer or a toothy grin). `speak` moves the jaw by itself."""
+        head.pause_idle(6)
+        await _run(head.set_mouth, smile, upper_lip)
+        return f"mouth smile={head.state.smile:.2f} upper_lip={head.state.lip:.2f}"
+
+    @mcp.tool()
+    async def move_neck(pitch: float = 0.0, roll: float = 0.0, yaw: float = 0.0, lift: float = 0.0) -> str:
+        """Move the head on its neck. pitch: degrees, + = look down, - = look up (about +-12).
+        roll: degrees, + = tilt toward your right shoulder (about +-12). yaw: degrees, + = turn to your
+        right (up to 75). lift: mm, + = up (about +-5). 0,0,0,0 is straight. Expressions move the neck a
+        little by themselves; combine with `look` for a natural glance."""
+        head.pause_idle(6)
+        p = await _run(head.move_neck, pitch, roll, yaw, lift)
+        return f"neck pitch={p.pitch:.1f} roll={p.roll:.1f} yaw={p.yaw:.1f} lift={p.lift:.1f}"
 
     @mcp.tool(description=f"Show a facial expression. name is one of: {', '.join(EXPRESSIONS)}. "
                           "intensity 0..1 blends from neutral (0.3 subtle, 1 full).")
@@ -166,7 +218,8 @@ def build_server(head: Head, camera: Camera, voice: Voice, clock: AlarmClock,
 
     @mcp.tool()
     async def capture_image() -> Image:
-        """Take a photo with the camera in the robot's forehead (what the robot sees right now)."""
+        """Take a photo with the camera in the robot's forehead (what the robot sees right now).
+        Fails while the owner has the camera switched off."""
         data, fmt = await _run(camera.capture)
         return Image(data=data, format=fmt)
 
@@ -225,6 +278,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--voice", default=os.environ.get("ROBOT_VOICE", "en-us"),
                    help="espeak-ng voice/language, e.g. en-us or tr (Turkish)")
     p.add_argument("--alarms-file", default="alarms.json")
+    p.add_argument("--settings-file", default="robot_settings.json", help="camera switch, voice and wake words")
     p.add_argument("--ir", action="store_true", help="enable the IR universal remote (needs the IR LED/receiver)")
     p.add_argument("--piper-model", default=os.environ.get("ROBOT_PIPER_MODEL"),
                    help="path to a Piper .onnx voice for a natural voice (pip install piper-tts)")
@@ -248,6 +302,10 @@ def main(argv: list[str] | None = None) -> None:
     log.info("servo controller: %s", link.ping())
     head = Head(link, load_calibration(args.calibration))
     head.home()
+    try:
+        log.info("neck: %s", "on" if head.neck.enable() else "off (neck.enabled is false in the calibration)")
+    except Exception:
+        log.exception("could not turn the neck on; running with the face only")
     if not args.no_idle:
         head.start_idle()
     camera = Camera(args.camera_cmd, simulate=args.sim)
@@ -258,7 +316,7 @@ def main(argv: list[str] | None = None) -> None:
         log.info("ringing %s: %s", alarm.kind, alarm.label)
         head.expression("surprised", 0.8)
         head.gesture("double_blink")
-        intro = {"timer": "Time's up!", "reminder": "Reminder:", "alarm": "Alarm!"}[alarm.kind]
+        intro = RING_INTRO["tr" if args.voice.startswith("tr") else "en"][alarm.kind]
         for _ in range(1 if alarm.kind == "reminder" else 2):
             voice.speak(f"{intro} {alarm.label}", "excited")
         head.expression("neutral")
@@ -275,10 +333,12 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"--listen needs the brain's app key at {key_file}; start the brain once first")
         listener = Listener(voice, head, args.vosk_model, args.brain_url, key_file.read_text().strip(),
                             args.wake_word.split(","), args.mic_cmd)
-        listener.start()
 
     ir = IrRemote(link) if args.ir else None
-    app = build_server(head, camera, voice, clock, ir).streamable_http_app(host=args.host)
+    settings = RobotSettings(args.settings_file, camera, voice, listener)
+    if listener:
+        listener.start()
+    app = build_server(head, camera, voice, clock, ir, settings).streamable_http_app(host=args.host)
     if not args.no_auth:
         token = args.token
         if not token:

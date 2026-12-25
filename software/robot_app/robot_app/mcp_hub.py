@@ -37,24 +37,34 @@ class McpHub:
         await self._stack.__aenter__()
         for s in self.servers:
             try:
-                await self._connect(s)
+                # Its own stack, so a server that can't be reached is cleaned up right here. Left open, its
+                # cancelled transport would take the whole brain down with it (e.g. robot still booting).
+                async with AsyncExitStack() as stack:
+                    await self._connect(s, stack)
+                    await self._stack.enter_async_context(stack.pop_all())
             except Exception as e:  # one broken server must not stop the app
-                self.status[s.name] = f"failed: {e!r}"
-                log.warning("MCP server %s failed to start: %r", s.name, e)
+                self._failed(s.name, e)
+            else:
+                if s.name not in self.status:  # the transport swallowed its own error while closing
+                    self._failed(s.name, ConnectionError("could not connect"))
         return self
+
+    def _failed(self, name: str, error: Exception) -> None:
+        self.status[name] = f"failed: {error!r}"
+        log.warning("MCP server %s failed to start: %r", name, error)
 
     async def __aexit__(self, *exc) -> None:
         await self._stack.__aexit__(*exc)
 
-    async def _connect(self, s: ServerConfig) -> None:
+    async def _connect(self, s: ServerConfig, stack: AsyncExitStack) -> None:
         if s.url:
-            http = await self._stack.enter_async_context(
+            http = await stack.enter_async_context(
                 httpx2.AsyncClient(headers=s.headers or None, timeout=httpx2.Timeout(30.0, read=300.0)))
-            read, write = await self._stack.enter_async_context(streamable_http_client(s.url, http_client=http))
+            read, write = await stack.enter_async_context(streamable_http_client(s.url, http_client=http))
         else:
             params = StdioServerParameters(command=s.command, args=s.args, env=s.env or None, cwd=s.cwd)
-            read, write = await self._stack.enter_async_context(stdio_client(params))
-        session = await self._stack.enter_async_context(ClientSession(read, write))
+            read, write = await stack.enter_async_context(stdio_client(params))
+        session = await stack.enter_async_context(ClientSession(read, write))
         init = await session.initialize()
         if getattr(init, "instructions", None):
             self.instructions[s.name] = init.instructions

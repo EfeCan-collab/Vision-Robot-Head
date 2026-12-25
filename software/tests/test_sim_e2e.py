@@ -8,12 +8,17 @@ real SDK request building is exercised.
 """
 
 import json
+from pathlib import Path
 import subprocess
+import tempfile
 import sys
 import time
 
 import anyio
 import httpx2
+
+sys.path.insert(0, str(Path(__file__).parent / "fixtures"))
+from fake_claude import sse_body  # noqa: E402
 from anthropic import AsyncAnthropic
 
 from robot_app.agent import Agent
@@ -42,10 +47,13 @@ async def main() -> None:
         body = json.loads(request.content)
         sent.append(body)
         step = SCRIPT[len(sent) - 1]
-        return httpx2.Response(200, json={
+        msg = {
             "id": f"msg_{len(sent)}", "type": "message", "role": "assistant", "model": body["model"],
             "stop_reason": step["stop_reason"], "stop_sequence": None, "content": step["content"],
-            "usage": {"input_tokens": 1, "output_tokens": 1}})
+            "usage": {"input_tokens": 1, "output_tokens": 1}}
+        if body.get("stream"):
+            return httpx2.Response(200, text=sse_body(msg), headers={"content-type": "text/event-stream"})
+        return httpx2.Response(200, json=msg)
 
     class UI:
         def text(self, t): print("text:", t)
@@ -73,7 +81,8 @@ async def main() -> None:
 
 if __name__ == "__main__":
     server = subprocess.Popen([sys.executable, "-m", "robot_head", "serve", "--sim", "--no-idle",
-                               "--host", "127.0.0.1", "--port", str(PORT), "--token", TOKEN])
+                               "--host", "127.0.0.1", "--port", str(PORT), "--token", TOKEN],
+                              cwd=tempfile.mkdtemp())  # not software/, where the source folder would shadow the package
     try:
         time.sleep(3)
         anyio.run(main)

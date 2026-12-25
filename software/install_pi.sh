@@ -43,7 +43,7 @@ if [ -d "$SRC/.git" ]; then git -C "$SRC" pull --ff-only; else git clone --depth
 echo "==> Python packages (takes a while on a Pi Zero)"
 [ -d "$VENV" ] || python3 -m venv "$VENV"
 "$VENV/bin/pip" install --upgrade pip
-"$VENV/bin/pip" install -e "$SRC/software/robot_head[voice]" -e "$SRC/software/robot_app"
+"$VENV/bin/pip" install -e "$SRC/software/robot_head[voice]" -e "$SRC/software/robot_app[tv]"
 
 echo "==> Speech recognition model ($VOSK)"
 if [ ! -d "$HOME_DIR/$VOSK" ]; then

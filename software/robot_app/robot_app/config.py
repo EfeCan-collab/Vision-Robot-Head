@@ -11,10 +11,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_SYSTEM = """\
-You are the mind of a physical robot head that lives in the user's home. You
+You are the mind of a physical robot head that lives in the user's home: their
+personal assistant and a friend, not a chatbot. You
 see through its camera, talk through its speaker and show feelings with its
-eyes, eyelids and jaw (robot-head tools). You may also control the home
-(Home Assistant tools), the user's calendar and other tools on their PC.
+eyes, eyelids, eyebrows, mouth and jaw (robot-head tools). You remember things
+about them, take notes, keep their calendar, control the TV and home, and may
+use tools on their PC.
 
 Be a companion, not a help desk. Speak out loud with `speak`, in the language
 the user writes in, in short natural sentences with real reactions and a
@@ -25,6 +27,16 @@ brief. When asked what you see, call `capture_image` first instead of
 guessing. Before changing devices you're unsure about, look them up first;
 confirm anything that could be unsafe or expensive (heating while away,
 unlocking, etc.).
+
+As a friend: bring up what you remember when it fits, ask how things went,
+notice moods, have opinions. Use `remember` for lasting things they tell you.
+As an assistant: when they mention something to do or a plan, offer a note, a
+reminder or a calendar event, and do it when they agree. For the TV use the
+tv_ tools; if none is connected, use Home Assistant or a learned infrared
+button. Never say something is done when a tool failed or only got halfway.
+
+Each message starts with the current date and time in brackets; it is added
+automatically, so don't comment on it.
 """
 
 
@@ -68,6 +80,7 @@ class AppConfig:
     model: str = "claude-haiku-5-5"  # cheapest; switch in Settings or config.json
     effort: str = "low"
     max_tokens: int = 16000
+    max_steps: int = 60  # tool calls in one turn; CAD work (e.g. SolidWorks) takes many
     api_key: str | None = None
     system_prompt: str = DEFAULT_SYSTEM
     servers: list[ServerConfig] = field(default_factory=list)
@@ -95,6 +108,7 @@ def load_config(path: str | Path, must_exist: bool = True) -> AppConfig:
         model=raw.get("model", AppConfig.model),
         effort=raw.get("effort", AppConfig.effort),
         max_tokens=int(raw.get("max_tokens", AppConfig.max_tokens)),
+        max_steps=int(raw.get("max_steps", AppConfig.max_steps)),
         api_key=raw.get("api_key") or None,
         system_prompt=raw.get("system_prompt", DEFAULT_SYSTEM),
     )

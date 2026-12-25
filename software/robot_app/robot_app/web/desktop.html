@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot Head</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e4e2dc;
+    --accent: #2f6fde; --accent-ink: #ffffff; --robot: #eef3fc; --ok: #1f8a4c; --bad: #c4372f; --warn: #fff6df;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #151517; --panel: #1f1f22; --ink: #ececef; --muted: #9a9aa2; --line: #303035;
+            --accent: #5b8ff0; --robot: #1f2a3d; --warn: #3a3220; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); height: 100vh; display: flex; flex-direction: column; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 7px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  input, select, textarea { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; }
+  textarea { font-family: ui-monospace, Consolas, monospace; font-size: 13px; min-height: 70px; }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+  .hint { font-size: 13px; color: var(--muted); margin: 0; }
+  .err { color: var(--bad); font-size: 14px; min-height: 1em; margin: 0; }
+  header { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header strong { font-size: 16px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.on { background: var(--ok); }
+  nav { display: flex; gap: 4px; margin-left: auto; }
+  nav button { border: none; background: none; padding: 7px 12px; border-radius: 8px; color: var(--muted); }
+  nav button.active { background: var(--bg); color: var(--ink); font-weight: 600; }
+  .view { flex: 1; overflow: auto; min-height: 0; }
+  /* chat */
+  #chat { display: flex; flex-direction: column; }
+  #log { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 78%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; word-wrap: break-word; }
+  .user { align-self: flex-end; background: var(--accent); color: var(--accent-ink); }
+  .robot { align-self: flex-start; background: var(--robot); }
+  .tool { align-self: flex-start; font-size: 13px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
+  .tool.bad { color: var(--bad); }
+  .shot { align-self: flex-start; max-width: min(85%, 420px); border-radius: 12px; border: 1px solid var(--line); cursor: zoom-in; }
+  .shot.big { max-width: 100%; cursor: zoom-out; }
+  .notice { align-self: center; font-size: 13px; color: var(--muted); text-align: center; }
+  form.send { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel); }
+  /* pages */
+  .page { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; display: grid; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+  .card h2 { font-size: 15px; margin: 0; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .server { display: flex; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+  .server:first-of-type { border-top: none; }
+  .server .main { flex: 1; min-width: 0; }
+  .server .main div:first-child { font-weight: 600; }
+  .server .main div + div { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .switch { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .switch input { width: auto; }
+  .robot-choice { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; }
+  /* wizard */
+  #wizard { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  #wizard .card { width: min(480px, 100%); }
+  .code { font-size: 28px; letter-spacing: .4em; text-align: center; }
+  /* approvals */
+  #approvals { position: fixed; right: 16px; bottom: 86px; display: grid; gap: 8px; width: min(380px, 92vw); z-index: 5; }
+  .approve { background: var(--warn); border: 1px solid var(--line); border-radius: 12px; padding: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+  .approve pre { margin: 6px 0; font-size: 12px; white-space: pre-wrap; max-height: 140px; overflow: auto; }
+  dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); width: min(560px, 94vw); padding: 0; }
+  dialog form { padding: 18px; display: grid; gap: 10px; }
+  .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .preset { text-align: left; display: grid; gap: 4px; padding: 12px; border-radius: 12px; }
+  .preset b { font-size: 15px; }
+  .preset span { font-size: 13px; color: var(--muted); }
+  .preset.added { opacity: .55; }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="dot" id="dot"></span>
+  <strong id="robot-name">Robot Head</strong>
+  <span class="hint" id="busy"></span>
+  <nav>
+    <button data-view="chat" class="active" data-t="tab_chat">Sohbet</button>
+    <button data-view="mcp" data-t="tab_mcp">MCP'ler</button>
+    <button data-view="settings" data-t="tab_settings">Ayarlar</button>
+  </nav>
+</header>
+
+<section class="view" id="chat">
+  <div id="log" aria-live="polite"></div>
+  <form class="send" id="send">
+    <input id="text" autocomplete="off" data-tp="chat_placeholder">
+    <button class="primary" type="submit" data-t="send">Gönder</button>
+  </form>
+</section>
+
+<section class="view" id="mcp" hidden>
+  <div class="page">
+    <div class="row">
+      <button class="primary" id="btn-add" data-t="add_mcp">+ MCP ekle</button>
+      <button id="btn-import" hidden></button>
+    </div>
+    <div class="card">
+      <h2 data-t="presets">Hazır MCP'ler</h2>
+      <p class="hint" data-t="presets_hint">Tek tıkla ekle. Robot bunları telefondan istediğinde bu bilgisayarda çalıştırır.</p>
+      <div id="preset-list" class="presets"></div>
+    </div>
+    <div class="card">
+      <h2 data-t="on_this_pc">Bu bilgisayarda</h2>
+      <p class="hint" data-t="on_this_pc_hint">Bu programlar bilgisayarında çalışır. Uygulama açıkken robot bunları kullanabilir.</p>
+      <div id="local-list"></div>
+    </div>
+    <div class="card">
+      <h2 data-t="on_robot">Robotta</h2>
+      <p class="hint" data-t="on_robot_hint">Robotta çalışır, bilgisayarın kapalıyken de kullanılabilir. Genelde URL'li (uzak) MCP'ler.</p>
+      <div id="robot-list"></div>
+    </div>
+    <div class="card">
+      <h2 data-t="activity">Etkinlik</h2>
+      <div id="activity" class="hint"></div>
+    </div>
+  </div>
+</section>
+
+<section class="view" id="settings" hidden>
+  <div class="page">
+    <div class="card">
+      <h2>Claude</h2>
+      <label><span data-t="api_key">Claude API anahtarı</span><input id="s-key" type="password" autocomplete="off" placeholder="sk-ant-…"></label>
+      <p class="hint" data-t="api_key_hint">console.anthropic.com → API Keys. Anahtar yalnızca robotunda saklanır.</p>
+      <label><span data-t="model">Model</span><select id="s-model"></select></label>
+      <label><span data-t="effort">Düşünme seviyesi</span>
+        <select id="s-effort"><option value="low">low</option><option value="medium">medium</option><option value="high">high</option></select>
+      </label>
+      <div class="row"><button class="primary" id="s-save" data-t="save">Kaydet</button><span class="hint" id="s-msg"></span></div>
+    </div>
+    <div class="card">
+      <h2 data-t="robot">Robot</h2>
+      <div id="robot-info" class="hint"></div>
+      <label class="switch"><input type="checkbox" id="s-phone"><span data-t="phone_approval">Bu bilgisayardaki araçlar için onayı telefondan da verebileyim</span></label>
+      <div class="row"><button class="danger" id="btn-forget" data-t="forget">Eşleştirmeyi kaldır</button></div>
+    </div>
+    <div class="card">
+      <h2>Claude Desktop</h2>
+      <p class="hint" data-t="cd_hint">Robotu Claude Desktop'a MCP olarak ekler; Claude Desktop'tan da robotu konuşturabilirsin. Sonra Claude Desktop'ı yeniden başlat.</p>
+      <div class="row"><button id="btn-cd" data-t="cd_connect">Claude Desktop'a bağla</button><span class="hint" id="cd-msg"></span></div>
+    </div>
+    <div class="card">
+      <h2 data-t="bg_title">Arka planda çalışma</h2>
+      <p class="hint" data-t="bg_hint">Telefondan istediğin işleri bu bilgisayarda yapabilmesi için uygulama açık kalmalı (bilgisayar uyku modunda olmamalı).</p>
+      <label class="switch"><input type="checkbox" id="s-bg"><span data-t="bg_keep">Pencereyi kapatınca arka planda çalışmaya devam et</span></label>
+      <label class="switch" id="s-auto-box" hidden><input type="checkbox" id="s-auto"><span data-t="bg_auto">Windows açılınca otomatik başlat</span></label>
+      <div class="row" id="quit-row" hidden><button class="danger" id="btn-quit" data-t="quit">Uygulamadan tamamen çık</button></div>
+    </div>
+    <div class="card">
+      <h2 data-t="language">Dil</h2>
+      <select id="s-lang"><option value="tr">Türkçe</option><option value="en">English</option></select>
+    </div>
+  </div>
+</section>
+
+<div id="approvals"></div>
+
+<div id="wizard" hidden>
+  <div class="card" id="w-find">
+    <h2 data-t="w_find_title">Robotunu bul</h2>
+    <p class="hint" data-t="w_find_hint">Robot ve bu bilgisayar aynı Wi-Fi'da olmalı.</p>
+    <div id="w-list" style="display:grid; gap:8px"></div>
+    <p class="hint" id="w-searching" data-t="w_searching">Aranıyor…</p>
+    <label><span data-t="w_manual">Ya da adresini yaz (ör. robothead.local veya 192.168.1.40)</span>
+      <input id="w-host" placeholder="robothead.local"></label>
+    <div class="row"><button class="primary" id="w-connect" data-t="connect">Bağlan</button></div>
+    <p class="err" id="w-err1"></p>
+  </div>
+  <div class="card" id="w-code" hidden>
+    <h2 data-t="w_code_title">Kodu gir</h2>
+    <p class="hint" data-t="w_code_hint">Robot 4 haneli bir kodu sesli söylüyor (sohbet sayfasında da görünür).</p>
+    <input id="w-code-input" class="code" inputmode="numeric" maxlength="4" autocomplete="one-time-code">
+    <div class="row"><button class="primary" id="w-pair" data-t="pair">Eşleştir</button><button id="w-back" data-t="back">Geri</button></div>
+    <p class="err" id="w-err2"></p>
+  </div>
+  <div class="card" id="w-key" hidden>
+    <h2 data-t="w_key_title">Claude API anahtarı</h2>
+    <p class="hint" data-t="api_key_hint">console.anthropic.com → API Keys. Anahtar yalnızca robotunda saklanır.</p>
+    <input id="w-key-input" type="password" placeholder="sk-ant-…" autocomplete="off">
+    <div class="row"><button class="primary" id="w-key-save" data-t="continue">Devam</button><button id="w-key-skip" data-t="skip">Daha sonra</button></div>
+    <p class="err" id="w-err3"></p>
+  </div>
+</div>
+
+<dialog id="add-dialog">
+  <form method="dialog" id="add-form">
+    <strong data-t="add_mcp_title">MCP ekle</strong>
+    <label><span data-t="f_name">Ad</span><input id="f-name" required placeholder="filesystem"></label>
+    <div class="row">
+      <label style="flex:1"><span data-t="f_where">Nerede çalışsın?</span>
+        <select id="f-where"><option value="local" data-t="on_this_pc">Bu bilgisayarda</option><option value="robot" data-t="on_robot">Robotta</option></select></label>
+      <label style="flex:1"><span data-t="f_type">Tür</span>
+        <select id="f-type"><option value="command" data-t="f_command_type">Komut (stdio)</option><option value="url">URL (HTTP)</option></select></label>
+    </div>
+    <div id="f-command-box" style="display:grid; gap:10px">
+      <label><span data-t="f_command">Komut</span><input id="f-command" placeholder="npx"></label>
+      <label><span data-t="f_args">Argümanlar (her satıra bir tane)</span><textarea id="f-args" placeholder="-y&#10;@modelcontextprotocol/server-filesystem&#10;C:\Users\you\Documents"></textarea></label>
+      <label><span data-t="f_env">Ortam değişkenleri (ANAHTAR=değer, her satıra bir tane)</span><textarea id="f-env"></textarea></label>
+    </div>
+    <div id="f-url-box" style="display:grid; gap:10px" hidden>
+      <label>URL<input id="f-url" placeholder="https://example.com/mcp"></label>
+      <label><span data-t="f_headers">Başlıklar (Ad: değer, her satıra bir tane)</span><textarea id="f-headers" placeholder="Authorization: Bearer …"></textarea></label>
+    </div>
+    <label class="switch"><input type="checkbox" id="f-approval" checked><span data-t="ask_first">Her kullanımda onay iste</span></label>
+    <p class="err" id="f-err"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button value="cancel" formnovalidate data-t="cancel">İptal</button>
+      <button class="primary" id="f-save" data-t="add">Ekle</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="preset-dialog">
+  <form method="dialog" id="preset-form">
+    <h2 id="p-title" style="margin:0;font-size:17px"></h2>
+    <p class="hint" id="p-desc"></p>
+    <p class="hint" id="p-needs"></p>
+    <div id="p-fields" style="display:grid; gap:10px"></div>
+    <label class="switch"><input type="checkbox" id="p-approval" checked><span data-t="ask_first">Her kullanımda onay iste</span></label>
+    <p class="err" id="p-err"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button value="cancel" formnovalidate data-t="cancel">Vazgeç</button>
+      <button class="primary" id="p-save" data-t="add">Ekle</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+"use strict";
+const KEY = new URLSearchParams(location.search).get("k") || "";
+const $ = (id) => document.getElementById(id);
+
+// ------------------------------------------------------------------ i18n --
+const T = {
+  tr: {
+    tab_chat: "Sohbet", tab_mcp: "MCP'ler", tab_settings: "Ayarlar", send: "Gönder", chat_placeholder: "Robotla konuş…",
+    add_mcp: "+ MCP ekle", on_this_pc: "Bu bilgisayarda", on_robot: "Robotta", activity: "Etkinlik",
+    on_this_pc_hint: "Bu programlar bilgisayarında çalışır. Uygulama açıkken robot bunları kullanabilir.",
+    on_robot_hint: "Robotta çalışır, bilgisayarın kapalıyken de kullanılabilir. Genelde URL'li (uzak) MCP'ler.",
+    api_key: "Claude API anahtarı", api_key_hint: "console.anthropic.com → API Keys. Anahtar yalnızca robotunda saklanır.",
+    model: "Model", effort: "Düşünme seviyesi", save: "Kaydet", saved: "Kaydedildi", robot: "Robot", forget: "Eşleştirmeyi kaldır",
+    cd_hint: "Robotu Claude Desktop'a MCP olarak ekler; Claude Desktop'tan da robotu konuşturabilirsin. Sonra Claude Desktop'ı yeniden başlat.",
+    cd_connect: "Claude Desktop'a bağla", cd_done: "Eklendi. Claude Desktop'ı yeniden başlat.", cd_already: "Zaten bağlı", bg_title: "Arka planda çalışma", bg_hint: "Telefondan istediğin işleri bu bilgisayarda yapabilmesi için uygulama açık kalmalı (bilgisayar uyku modunda olmamalı).",
+    bg_keep: "Pencereyi kapatınca arka planda çalışmaya devam et", bg_auto: "Windows açılınca otomatik başlat",
+    quit: "Uygulamadan tamamen çık", confirm_quit: "Uygulama kapanınca robot bu bilgisayardaki MCP'leri kullanamaz. Çıkılsın mı?",
+    presets: "Hazır MCP'ler", presets_hint: "Tek tıkla ekle. Robot bunları telefondan istediğinde bu bilgisayarda çalıştırır.",
+    needs: "Gerekenler: ", added_already: "eklendi", required: "Bu alan gerekli",
+    phone_approval: "Bu bilgisayardaki araçlar için onayı telefondan da verebileyim",
+    cd_missing: "Bu bilgisayarda Claude Desktop bulunamadı. Kurduktan sonra burada bir düğme çıkar.",
+    language: "Dil", w_find_title: "Robotunu bul", w_find_hint: "Robot ve bu bilgisayar aynı Wi-Fi'da olmalı.",
+    w_searching: "Aranıyor…", w_manual: "Ya da adresini yaz (ör. robothead.local veya 192.168.1.40)", connect: "Bağlan",
+    w_code_title: "Kodu gir", w_code_hint: "Robot 4 haneli bir kodu sesli söylüyor (sohbet sayfasında da görünür).",
+    pair: "Eşleştir", back: "Geri", w_key_title: "Claude API anahtarı", continue: "Devam", skip: "Daha sonra",
+    add_mcp_title: "MCP ekle", f_name: "Ad", f_where: "Nerede çalışsın?", f_type: "Tür", f_command_type: "Komut (stdio)",
+    f_command: "Komut", f_args: "Argümanlar (her satıra bir tane)", f_env: "Ortam değişkenleri (ANAHTAR=değer, her satıra bir tane)",
+    f_headers: "Başlıklar (Ad: değer, her satıra bir tane)", ask_first: "Her kullanımda onay iste", cancel: "İptal", add: "Ekle",
+    import_cd: (n) => `Claude Desktop'tan içe aktar (${n})`, enabled: "Açık", del: "Sil", none: "Henüz yok",
+    allow: "İzin ver", always: "Hep izin ver", deny: "Reddet", wants: (s, n) => `Robot ${s}/${n} aracını çalıştırmak istiyor`,
+    linked: "Bağlı", not_linked: "Robota bağlı değil", thinking: "düşünüyor…", need_key: "Ayarlar'dan Claude API anahtarını ekle.",
+    confirm_forget: "Bu bilgisayarın robotla eşleştirmesi kaldırılsın mı?", confirm_del: (n) => `${n} silinsin mi?`,
+    name_taken: "Bu ad zaten kullanılıyor.", cost: "Tahmini maliyet", tools: "araç", rejected: "Robot bu bilgisayarı artık kabul etmiyor. Yeniden eşleştir.",
+    robot_off: "Robota ulaşılamıyor. Açık ve aynı Wi-Fi'da mı?",
+  },
+  en: {
+    tab_chat: "Chat", tab_mcp: "MCPs", tab_settings: "Settings", send: "Send", chat_placeholder: "Talk to the robot…",
+    add_mcp: "+ Add MCP", on_this_pc: "On this computer", on_robot: "On the robot", activity: "Activity",
+    on_this_pc_hint: "These run on your computer. The robot can use them while this app is open.",
+    on_robot_hint: "These run on the robot and work even when your computer is off. Usually remote (URL) MCPs.",
+    api_key: "Claude API key", api_key_hint: "console.anthropic.com → API Keys. The key is stored only on your robot.",
+    model: "Model", effort: "Thinking effort", save: "Save", saved: "Saved", robot: "Robot", forget: "Unpair",
+    cd_hint: "Adds the robot to Claude Desktop as an MCP server, so Claude Desktop can drive it too. Restart Claude Desktop afterwards.",
+    cd_connect: "Connect to Claude Desktop", cd_done: "Added. Restart Claude Desktop.", cd_already: "Already connected", bg_title: "Running in the background", bg_hint: "The app must stay open (and the computer awake) for the robot to do jobs on this computer that you ask for from your phone.",
+    bg_keep: "Keep running in the background when the window is closed", bg_auto: "Start automatically with Windows",
+    quit: "Quit the app completely", confirm_quit: "When the app is closed the robot can't use this computer's MCP servers. Quit?",
+    presets: "Ready-made MCPs", presets_hint: "Add with one click. The robot runs them on this computer when you ask from your phone.",
+    needs: "Needs: ", added_already: "added", required: "This field is required",
+    phone_approval: "Let me approve this computer's tools from my phone too",
+    cd_missing: "Claude Desktop isn't installed on this computer. Install it and a button appears here.",
+    language: "Language", w_find_title: "Find your robot", w_find_hint: "The robot and this computer must be on the same Wi-Fi.",
+    w_searching: "Searching…", w_manual: "Or type its address (e.g. robothead.local or 192.168.1.40)", connect: "Connect",
+    w_code_title: "Enter the code", w_code_hint: "The robot is saying a 4-digit code out loud (it's also shown on its chat page).",
+    pair: "Pair", back: "Back", w_key_title: "Claude API key", continue: "Continue", skip: "Later",
+    add_mcp_title: "Add MCP", f_name: "Name", f_where: "Where should it run?", f_type: "Type", f_command_type: "Command (stdio)",
+    f_command: "Command", f_args: "Arguments (one per line)", f_env: "Environment variables (KEY=value, one per line)",
+    f_headers: "Headers (Name: value, one per line)", ask_first: "Ask before every use", cancel: "Cancel", add: "Add",
+    import_cd: (n) => `Import from Claude Desktop (${n})`, enabled: "On", del: "Delete", none: "None yet",
+    allow: "Allow", always: "Always allow", deny: "Deny", wants: (s, n) => `The robot wants to run ${s}/${n}`,
+    linked: "Connected", not_linked: "Not connected to the robot", thinking: "thinking…", need_key: "Add your Claude API key in Settings.",
+    confirm_forget: "Unpair this computer from the robot?", confirm_del: (n) => `Delete ${n}?`,
+    name_taken: "That name is already used.", cost: "Estimated cost", tools: "tools", rejected: "The robot no longer accepts this computer. Pair again.",
+    robot_off: "Can't reach the robot. Is it on and on the same Wi-Fi?",
+  },
+};
+let lang = (navigator.language || "en").toLowerCase().startsWith("tr") ? "tr" : "en";
+const t = (k, ...a) => { const v = (T[lang] || T.en)[k] ?? T.en[k] ?? k; return typeof v === "function" ? v(...a) : v; };
+function applyLang() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
+  document.querySelectorAll("[data-tp]").forEach(e => e.placeholder = t(e.dataset.tp));
+  $("s-lang").value = lang;
+}
+
+// ------------------------------------------------------------------- api --
+async function api(path, method = "GET", body) {
+  const r = await fetch(path, { method, headers: { "X-App-Key": KEY, "Content-Type": "application/json" },
+                                body: body === undefined ? undefined : JSON.stringify(body) });
+  let data = {}; try { data = await r.json(); } catch (_) {}
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+
+let state = {}, robotConfig = null, robotStatus = {}, robotWs = null;
+
+// ---------------------------------------------------------------- views ---
+document.querySelectorAll("nav button").forEach(b => b.addEventListener("click", () => show(b.dataset.view)));
+function show(view) {
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  for (const v of ["chat", "mcp", "settings"]) $(v).hidden = v !== view;
+  if (view !== "chat") loadRobotConfig();
+}
+
+// --------------------------------------------------------------- wizard ---
+let pairTarget = null;
+function showWizard(step) {
+  $("wizard").hidden = !step;
+  for (const s of ["find", "code", "key"]) $("w-" + s).hidden = s !== step;
+}
+function renderDiscovered() {
+  const list = $("w-list"); list.replaceChildren();
+  for (const r of state.discovered || []) {
+    const row = el("div", "robot-choice");
+    row.appendChild(el("span", "", `${r.name}  (${r.host})`));
+    const b = el("button", "primary", t("connect"));
+    b.addEventListener("click", () => startPair(r.host, r.port));
+    row.appendChild(b); list.appendChild(row);
+  }
+  $("w-searching").hidden = (state.discovered || []).length > 0;
+}
+async function startPair(host, port) {
+  $("w-err1").textContent = "";
+  try {
+    const r = await api("/api/pair/start", "POST", { host, port: port || 8790 });
+    pairTarget = { host, port: port || 8790, pair_id: r.pair_id, name: r.name };
+    $("w-code-input").value = ""; $("w-err2").textContent = "";
+    showWizard("code"); $("w-code-input").focus();
+  } catch (e) { $("w-err1").textContent = e.message; }
+}
+$("w-connect").addEventListener("click", () => {
+  const v = $("w-host").value.trim(); if (!v) return;
+  const [host, port] = v.includes(":") ? v.split(":") : [v, 8790];
+  startPair(host, Number(port));
+});
+$("w-back").addEventListener("click", () => showWizard("find"));
+$("w-pair").addEventListener("click", async () => {
+  $("w-err2").textContent = "";
+  try {
+    await api("/api/pair/finish", "POST", { ...pairTarget, code: $("w-code-input").value.trim() });
+    await refresh();
+    await loadRobotConfig();
+    if (robotConfig && !robotConfig.api_key) showWizard("key"); else showWizard(null);
+  } catch (e) { $("w-err2").textContent = e.message; }
+});
+$("w-code-input").addEventListener("keydown", (e) => { if (e.key === "Enter") $("w-pair").click(); });
+$("w-key-save").addEventListener("click", async () => {
+  const k = $("w-key-input").value.trim(); if (!k) return;
+  try { await saveRobotConfig({ api_key: k }); showWizard(null); } catch (e) { $("w-err3").textContent = e.message; }
+});
+$("w-key-skip").addEventListener("click", () => showWizard(null));
+
+// ----------------------------------------------------------------- chat ---
+const log = $("log");
+function add(node) { const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80; log.appendChild(node); if (atBottom) log.scrollTop = log.scrollHeight; }
+function short(o) { const s = JSON.stringify(o); return s.length > 120 ? s.slice(0, 117) + "…" : s; }
+function render(ev) {
+  if (ev.type === "user") add(el("div", "msg user", (ev.voice ? "🎤 " : "") + ev.text));
+  else if (ev.type === "text_delta") {
+    let n = document.getElementById("live-" + ev.id);
+    if (!n) { n = el("div", "msg robot", ""); n.id = "live-" + ev.id; add(n); }
+    n.textContent += ev.text;
+    if (log.scrollHeight - log.scrollTop - log.clientHeight < 120) log.scrollTop = log.scrollHeight;
+  }
+  else if (ev.type === "image") {
+    const img = el("img", "shot"); img.src = ev.src; img.alt = ev.name; img.loading = "lazy";
+    img.addEventListener("click", () => img.classList.toggle("big"));
+    add(img);
+  }
+  else if (ev.type === "text_cancel") { const n = document.getElementById("live-" + ev.id); if (n) n.remove(); }
+  else if (ev.type === "text") {
+    const n = ev.id && document.getElementById("live-" + ev.id);
+    if (n) { n.textContent = ev.text; n.removeAttribute("id"); } else add(el("div", "msg robot", ev.text));
+  }
+  else if (ev.type === "tool_call") add(el("div", "tool", `→ ${ev.server}/${ev.name} ${short(ev.args)}`));
+  else if (ev.type === "tool_result") add(el("div", "tool" + (ev.ok ? "" : " bad"), `  ${ev.ok ? "✓" : "✗"} ${ev.name}: ${ev.summary}`));
+  else if (ev.type === "notice") add(el("div", "notice", ev.text));
+}
+function connectRobot() {
+  if (robotWs) { robotWs.onclose = null; robotWs.close(); robotWs = null; }
+  const r = state.robot; if (!r) return;
+  const ws = new WebSocket(`ws://${r.host}:${r.port}/ws?k=${encodeURIComponent(r.key)}`);
+  robotWs = ws;
+  ws.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === "history") { log.replaceChildren(); ev.events.forEach(render); log.scrollTop = log.scrollHeight; }
+    else if (ev.type === "status") { robotStatus = Object.assign(robotStatus, ev); updateHeader(); }
+    else if (ev.type === "approve") {
+      // this computer's own tools are asked in the local card already
+      if (!(ev.computer && ev.computer === state.computer_name))
+        approvalCard(ev, (answer) => ws.send(JSON.stringify({ type: "approve", id: ev.id, answer })));
+    }
+    else if (ev.type === "approved") removeApproval(ev.id);
+    else if (ev.type === "cleared") log.replaceChildren();
+    else render(ev);
+  };
+  ws.onopen = () => { robotStatus.online = true; updateHeader(); };
+  ws.onclose = (e) => {
+    robotStatus.online = false; updateHeader();
+    if (e.code === 4403) { add(el("div", "notice", t("rejected"))); return; }
+    setTimeout(() => { if (robotWs === ws) connectRobot(); }, 3000);
+  };
+}
+$("send").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const v = $("text").value.trim();
+  if (!v || !robotWs || robotWs.readyState !== 1) return;
+  robotWs.send(JSON.stringify({ type: "chat", text: v })); $("text").value = "";
+});
+function updateHeader() {
+  $("robot-name").textContent = state.robot ? state.robot.name : "Robot Head";
+  $("dot").className = "dot" + (robotStatus.online ? " on" : "");
+  $("dot").title = robotStatus.online ? t("linked") : t("robot_off");
+  let b = robotStatus.busy ? t("thinking") : "";
+  if (robotStatus.usage) b += (b ? " · " : "") + `${t("cost")}: $${robotStatus.usage.cost_usd.toFixed(4)}`;
+  if (robotStatus.needs_setup) b = t("need_key");
+  $("busy").textContent = b;
+}
+
+// ------------------------------------------------------------ approvals ---
+function approvalCard(ev, answer) {
+  const card = el("div", "approve"); card.id = "ap-" + ev.id;
+  card.appendChild(el("div", "", t("wants", ev.server, ev.name)));
+  card.appendChild(el("pre", "", JSON.stringify(ev.args, null, 1)));
+  const row = el("div", "row");
+  for (const [k, a] of [["allow", "yes"], ["always", "always"], ["deny", "no"]]) {
+    const b = el("button", a === "yes" ? "primary" : "", t(k));
+    b.addEventListener("click", () => { answer(a); card.remove(); });
+    row.appendChild(b);
+  }
+  card.appendChild(row); $("approvals").appendChild(card);
+}
+function removeApproval(id) { const c = $("ap-" + id); if (c) c.remove(); }
+
+// local events (this computer's MCP servers)
+function connectLocal() {
+  const ws = new WebSocket(`ws://${location.host}/ws?k=${encodeURIComponent(KEY)}`);
+  ws.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.type === "approve") approvalCard(ev, (answer) => ws.send(JSON.stringify({ type: "approve", id: ev.id, answer })));
+    else if (ev.type === "approved") removeApproval(ev.id);
+    else if (ev.type === "log" || ev.type === "refresh") refresh();
+  };
+  ws.onclose = () => setTimeout(connectLocal, 2000);
+}
+
+// ------------------------------------------------------------------ MCPs ---
+function summary(s) {
+  if (s.url) return s.url;
+  return [s.command, ...(s.args || [])].join(" ");
+}
+function serverRow(name, s, where, status) {
+  const row = el("div", "server");
+  const main = el("div", "main");
+  main.appendChild(el("div", "", name));
+  main.appendChild(el("div", "", (status ? status + " · " : "") + summary(s)));
+  row.appendChild(main);
+  const mk = (label, checked, onchange) => {
+    const l = el("label", "switch"); const c = el("input"); c.type = "checkbox"; c.checked = checked;
+    c.addEventListener("change", () => onchange(c.checked)); l.appendChild(c); l.appendChild(el("span", "", label)); return l;
+  };
+  row.appendChild(mk(t("enabled"), !s.disabled, (v) => updateServer(where, name, { disabled: !v })));
+  row.appendChild(mk(t("ask_first"), s.require_approval !== false, (v) => updateServer(where, name, { require_approval: v })));
+  const del = el("button", "danger", t("del"));
+  del.addEventListener("click", () => { if (confirm(t("confirm_del", name))) updateServer(where, name, null); });
+  row.appendChild(del);
+  return row;
+}
+function renderMcp() {
+  const local = state.local_mcp || {}, ls = (state.local || {}).servers || {};
+  const ll = $("local-list"); ll.replaceChildren();
+  for (const [n, s] of Object.entries(local)) ll.appendChild(serverRow(n, s, "local", s.disabled ? "" : ls[n]));
+  if (!Object.keys(local).length) ll.appendChild(el("div", "hint", t("none")));
+  const rl = $("robot-list"); rl.replaceChildren();
+  const rs = (robotConfig && robotConfig.mcpServers) || {}, rst = robotStatus.servers || {};
+  for (const [n, s] of Object.entries(rs)) rl.appendChild(serverRow(n, s, "robot", s.disabled ? "" : rst[n]));
+  if (!Object.keys(rs).length) rl.appendChild(el("div", "hint", t("none")));
+  const imp = (state.claude_desktop || {}).importable || [];
+  $("btn-import").hidden = !imp.length; $("btn-import").textContent = t("import_cd", imp.length);
+  const act = $("activity"); act.replaceChildren();
+  for (const l of (state.log || []).slice(-8)) act.appendChild(el("div", "", l.text));
+}
+async function updateServer(where, name, patch) {
+  if (where === "local") {
+    const all = { ...(state.local_mcp || {}) };
+    if (patch === null) delete all[name]; else all[name] = { ...all[name], ...patch };
+    await api("/api/local/mcp", "PUT", all); await refresh();
+  } else {
+    const all = { ...((robotConfig && robotConfig.mcpServers) || {}) };
+    if (patch === null) delete all[name]; else all[name] = { ...all[name], ...patch };
+    await saveRobotConfig({ mcpServers: all });
+  }
+}
+$("btn-import").addEventListener("click", async () => { await api("/api/local/import-claude-desktop", "POST", {}); await refresh(); });
+
+// ---------------------------------------------------------------- presets --
+// Each preset fills in an MCP server for this computer. Text is {tr, en}.
+const L = (o) => (typeof o === "string" ? o : o[lang] || o.en);
+const PRESETS = [
+  { id: "claude-code", title: "Claude Code",
+    desc: { tr: "Telefondan kod işi ver: Claude Code bilgisayarındaki projede çalışır, robot sonucu söyler.",
+            en: "Give coding jobs from your phone: Claude Code works in the project on your computer and the robot reports back." },
+    needs: { tr: "Claude Code kurulu ve giriş yapılmış olmalı (claude.com/claude-code).", en: "Claude Code installed and signed in (claude.com/claude-code)." },
+    fields: [{ id: "root", label: { tr: "Projeler klasörü", en: "Projects folder" }, placeholder: "C:\\Users\\you\\Projects", required: true },
+             { id: "mode", label: { tr: "İzin", en: "Permission" }, options: [["acceptEdits", { tr: "Dosyaları düzenleyebilir", en: "May edit files" }], ["plan", { tr: "Sadece plan yapar", en: "Plans only" }]] }],
+    build: (v) => ({ command: state.builtin.claude_code[0], args: state.builtin.claude_code[1],
+                     env: { CLAUDE_CODE_ROOT: v.root, CLAUDE_CODE_PERMISSION_MODE: v.mode } }) },
+  { id: "files", title: { tr: "Dosyalar", en: "Files" },
+    desc: { tr: "Robot seçtiğin klasördeki dosyaları okuyup yazabilir.", en: "The robot can read and write files in a folder you choose." },
+    needs: { tr: "Node.js (nodejs.org).", en: "Node.js (nodejs.org)." },
+    fields: [{ id: "folder", label: { tr: "Klasör", en: "Folder" }, placeholder: "C:\\Users\\you\\Documents", required: true }],
+    build: (v) => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", v.folder] }) },
+  { id: "solidworks", title: "SolidWorks",
+    desc: { tr: "SolidWorks'te parça, taslak ve ekstrüzyon. Deneme aşamasında.", en: "Parts, sketches and extrusions in SolidWorks. Experimental." },
+    needs: { tr: "SolidWorks 2021–2025, Node.js 20+, SolidworksMCP-TS kurulumu (rehber: docs/telefon-ve-solidworks-tr.md).",
+             en: "SolidWorks 2021–2025, Node.js 20+, SolidworksMCP-TS built (guide: docs/telefon-ve-solidworks-tr.md)." },
+    fields: [{ id: "repo", label: { tr: "SolidworksMCP-TS klasörü", en: "SolidworksMCP-TS folder" }, value: "C:\\SolidworksMCP-TS", required: true },
+             { id: "sw", label: { tr: "SolidWorks klasörü", en: "SolidWorks folder" }, value: "C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS", required: true }],
+    build: (v) => ({ command: "node", args: [v.repo.replace(/[\\/]+$/, "") + "\\dist\\index.js"],
+                     env: { SOLIDWORKS_PATH: v.sw, ADAPTER_TYPE: "winax-enhanced" } }) },
+  { id: "printer", title: { tr: "3D yazıcı", en: "3D printer" },
+    desc: { tr: "Yazıcı durumunu sor, dosya gönder, baskı başlat veya durdur.", en: "Check the printer, send files, start or stop prints." },
+    needs: { tr: "Node.js 24 (nodejs.org). Bambu için LAN erişim kodu.", en: "Node.js 24 (nodejs.org). For Bambu, the LAN access code." },
+    fields: [{ id: "type", label: { tr: "Yazıcı sistemi", en: "Printer system" }, options: [["bambu", "Bambu Lab"], ["octoprint", "OctoPrint"], ["klipper", "Klipper (Moonraker)"], ["prusa", "PrusaLink / Prusa Connect"], ["creality", "Creality"], ["duet", "Duet"], ["repetier", "Repetier"]] },
+             { id: "host", label: { tr: "Yazıcının adresi (IP)", en: "Printer address (IP)" }, placeholder: "192.168.1.50", required: true },
+             { id: "key", label: { tr: "API anahtarı / Bambu erişim kodu", en: "API key / Bambu access code" }, secret: true },
+             { id: "serial", label: { tr: "Bambu seri no (sadece Bambu)", en: "Bambu serial (Bambu only)" } },
+             { id: "model", label: { tr: "Bambu modeli, ör. P1S (sadece Bambu)", en: "Bambu model, e.g. P1S (Bambu only)" } }],
+    build: (v) => {
+      const env = { PRINTER_TYPE: v.type, PRINTER_HOST: v.host };
+      if (v.type === "bambu") Object.assign(env, { BAMBU_TOKEN: v.key, BAMBU_SERIAL: v.serial, BAMBU_MODEL: v.model });
+      else if (v.key) env.API_KEY = v.key;
+      return { command: "npx", args: ["-y", "mcp-3d-printer-server"], env };
+    } },
+  { id: "outlook", title: "Outlook",
+    desc: { tr: "E-posta gönder (ekleriyle), gelen kutusu, takvim. Bilgisayardaki Outlook üzerinden.", en: "Send email (with attachments), inbox, calendar, through Outlook on this computer." },
+    needs: { tr: "Klasik Outlook masaüstü ve Python 3.12+ ile: pip install outlook-desktop-mcp", en: "Classic Outlook desktop and Python 3.12+ with: pip install outlook-desktop-mcp" },
+    fields: [], build: () => ({ command: "outlook-desktop-mcp" }) },
+];
+let preset = null;
+function renderPresets() {
+  const list = $("preset-list"); list.replaceChildren();
+  const local = state.local_mcp || {};
+  for (const p of PRESETS) {
+    const b = el("button", "preset" + (local[p.id] ? " added" : ""));
+    b.append(el("b", "", L(p.title) + (local[p.id] ? ` ✓ ${t("added_already")}` : "")), el("span", "", L(p.desc)));
+    b.addEventListener("click", () => openPreset(p));
+    list.appendChild(b);
+  }
+}
+function openPreset(p) {
+  preset = p;
+  $("p-title").textContent = L(p.title); $("p-desc").textContent = L(p.desc);
+  $("p-needs").textContent = t("needs") + L(p.needs); $("p-err").textContent = "";
+  const box = $("p-fields"); box.replaceChildren();
+  for (const f of p.fields) {
+    const lab = el("label"); lab.appendChild(el("span", "", L(f.label)));
+    let input;
+    if (f.options) { input = el("select"); for (const [v, txt] of f.options) { const o = el("option", "", L(txt)); o.value = v; input.appendChild(o); } }
+    else { input = el("input"); input.placeholder = f.placeholder || ""; input.value = f.value || ""; if (f.secret) input.type = "password"; }
+    input.id = "pf-" + f.id; lab.appendChild(input); box.appendChild(lab);
+  }
+  $("preset-dialog").showModal();
+}
+$("p-save").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const v = {};
+  for (const f of preset.fields) {
+    v[f.id] = $("pf-" + f.id).value.trim();
+    if (f.required && !v[f.id]) { $("p-err").textContent = `${L(f.label)}: ${t("required")}`; return; }
+  }
+  const all = { ...(state.local_mcp || {}) };
+  all[preset.id] = { require_approval: $("p-approval").checked, ...preset.build(v) };
+  try { await api("/api/local/mcp", "PUT", all); $("preset-dialog").close(); await refresh(); }
+  catch (err) { $("p-err").textContent = err.message; }
+});
+
+// add dialog
+$("btn-add").addEventListener("click", () => { $("add-form").reset(); $("f-err").textContent = ""; syncType(); $("add-dialog").showModal(); });
+$("f-type").addEventListener("change", syncType);
+function syncType() { const url = $("f-type").value === "url"; $("f-url-box").hidden = !url; $("f-command-box").hidden = url; }
+const lines = (id) => $(id).value.split("\n").map(s => s.trim()).filter(Boolean);
+$("f-save").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const name = $("f-name").value.trim().replace(/\s+/g, "-");
+  if (!name) return;
+  const where = $("f-where").value;
+  const existing = where === "local" ? state.local_mcp || {} : (robotConfig && robotConfig.mcpServers) || {};
+  if (existing[name]) { $("f-err").textContent = t("name_taken"); return; }
+  const s = { require_approval: $("f-approval").checked };
+  if ($("f-type").value === "url") {
+    s.url = $("f-url").value.trim();
+    const h = {}; for (const l of lines("f-headers")) { const i = l.indexOf(":"); if (i > 0) h[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }
+    if (Object.keys(h).length) s.headers = h;
+  } else {
+    s.command = $("f-command").value.trim(); s.args = lines("f-args");
+    const env = {}; for (const l of lines("f-env")) { const i = l.indexOf("="); if (i > 0) env[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }
+    if (Object.keys(env).length) s.env = env;
+  }
+  if (!s.url && !s.command) return;
+  try {
+    if (where === "local") { await api("/api/local/mcp", "PUT", { ...existing, [name]: s }); await refresh(); }
+    else await saveRobotConfig({ mcpServers: { ...existing, [name]: s } });
+    $("add-dialog").close();
+  } catch (err) { $("f-err").textContent = err.message; }
+});
+
+// -------------------------------------------------------------- settings ---
+async function loadRobotConfig() {
+  if (!state.robot) return;
+  try {
+    robotConfig = (await api("/api/robot/config")).config;
+    const sel = $("s-model"); sel.replaceChildren();
+    for (const m of robotStatus.models || [{ id: "claude-haiku-5-5", label: "Haiku 5.5" }]) { const o = el("option", "", m.label); o.value = m.id; sel.appendChild(o); }
+    const cur = robotConfig.model || "claude-haiku-5-5";
+    if (![...sel.options].some(o => o.value === cur)) { const o = el("option", "", cur); o.value = cur; sel.appendChild(o); }
+    sel.value = cur; $("s-effort").value = robotConfig.effort || "low"; $("s-key").value = robotConfig.api_key || "";
+  } catch (e) { $("s-msg").textContent = e.message; }
+  renderMcp();
+}
+async function saveRobotConfig(patch) {
+  const cur = (await api("/api/robot/config")).config;
+  await api("/api/robot/config", "PUT", { ...cur, ...patch });
+  await loadRobotConfig();
+}
+$("s-save").addEventListener("click", async () => {
+  const patch = { model: $("s-model").value, effort: $("s-effort").value };
+  const k = $("s-key").value.trim(); if (k) patch.api_key = k;
+  try { await saveRobotConfig(patch); $("s-msg").textContent = t("saved"); } catch (e) { $("s-msg").textContent = e.message; }
+});
+$("btn-forget").addEventListener("click", async () => {
+  if (!confirm(t("confirm_forget"))) return;
+  await api("/api/forget", "POST", {}); robotConfig = null; connectRobot(); await refresh();
+});
+$("s-bg").addEventListener("change", () => api("/api/prefs", "POST", { background: $("s-bg").checked }));
+$("s-auto").addEventListener("change", async () => {
+  try { await api("/api/prefs", "POST", { autostart: $("s-auto").checked }); } catch (e) { alert(e.message); }
+  await refresh();
+});
+$("btn-quit").addEventListener("click", () => { if (confirm(t("confirm_quit"))) api("/api/quit", "POST", {}); });
+$("s-phone").addEventListener("change", () => api("/api/prefs", "POST", { phone_approval: $("s-phone").checked }));
+$("btn-cd").addEventListener("click", async () => {
+  try { const r = await api("/api/claude-desktop/connect", "POST", {}); $("cd-msg").textContent = t("cd_done"); }
+  catch (e) { $("cd-msg").textContent = e.message; }
+});
+$("s-lang").addEventListener("change", async () => { lang = $("s-lang").value; applyLang(); renderAll(); await api("/api/lang", "POST", { lang }); });
+
+// -------------------------------------------------------------- refresh ---
+function renderAll() {
+  renderDiscovered(); renderMcp(); renderPresets(); updateHeader();
+  const r = state.robot;
+  $("robot-info").textContent = r ? `${r.name} · ${r.host}:${r.port} · ${(state.local || {}).linked ? t("linked") : t("not_linked")} · ${((state.local || {}).tools || []).length} ${t("tools")}` : "";
+  $("s-phone").checked = state.phone_approval !== false;
+  $("s-bg").checked = state.background !== false;
+  const au = state.autostart || {};
+  $("s-auto-box").hidden = !au.supported; $("s-auto").checked = !!au.on;
+  $("quit-row").hidden = !state.has_window;
+  const cd = state.claude_desktop || {};
+  $("btn-cd").hidden = !cd.found;
+  if (!cd.found) $("cd-msg").textContent = t("cd_missing");
+  else if ($("cd-msg").textContent === t("cd_missing")) $("cd-msg").textContent = "";
+  if (cd.connected && !$("cd-msg").textContent) $("cd-msg").textContent = t("cd_already");
+}
+async function refresh() {
+  const prevRobot = state.robot && state.robot.key;
+  state = await api("/api/state");
+  if (state.lang && state.lang !== lang) { lang = state.lang; applyLang(); }
+  if (!state.robot) { if ($("wizard").hidden || !$("w-find").hidden) showWizard("find"); }
+  if ((state.robot && state.robot.key) !== prevRobot) connectRobot();
+  if (state.local && state.local.rejected) add(el("div", "notice", t("rejected")));
+  renderAll();
+}
+
+applyLang();
+connectLocal();
+refresh();
+setInterval(() => { if (!$("wizard").hidden && !$("w-find").hidden) refresh(); }, 2000);
+</script>
+</body>
+</html>

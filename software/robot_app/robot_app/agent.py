@@ -8,17 +8,18 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from typing import Any, Protocol
 
 from anthropic import AsyncAnthropic
 from anthropic.lib.tools import ToolError
 
+from .assistant import Assistant
 from .config import AppConfig
 from .mcp_hub import McpHub
 
 log = logging.getLogger(__name__)
 
-MAX_STEPS_PER_TURN = 30
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # Models that support server-side fallback when a safety classifier declines.
 # (Haiku doesn't; for it we just report the refusal.)
@@ -42,7 +43,8 @@ class AgentUI(Protocol):
 
 
 class Agent:
-    def __init__(self, cfg: AppConfig, hub: McpHub, ui: AgentUI, client: AsyncAnthropic | None = None):
+    def __init__(self, cfg: AppConfig, hub: McpHub, ui: AgentUI, client: AsyncAnthropic | None = None,
+                 assistant: Assistant | None = None):
         self.cfg = cfg
         self.hub = hub
         self.ui = ui
@@ -51,11 +53,27 @@ class Agent:
         self.messages: list[dict[str, Any]] = []
         self.always_allowed: set[str] = set()
         self.usage = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "cost_usd": 0.0}
-        notes = hub.server_notes()
-        self.system = cfg.system_prompt + ("\n\n" + notes if notes else "")
+        self.assistant = assistant
+        self._photo_ids: set[str] = set()  # tool calls whose result is a photo from the robot's camera
+
+    @property
+    def system(self) -> str:
+        """Built for every request, because the owner can change the profile and memories mid-conversation."""
+        parts = [self.cfg.system_prompt, self.hub.server_notes(), self.assistant.prompt() if self.assistant else ""]
+        return "\n\n".join(p for p in parts if p)
 
     def reset(self) -> None:
         self.messages.clear()
+
+    def forget_photos(self) -> None:
+        """Removes the camera's photos from the conversation (the owner switched the camera off)."""
+        for message in self.messages:
+            if message["role"] != "user" or isinstance(message["content"], str):
+                continue
+            for block in message["content"]:
+                if block.get("tool_use_id") in self._photo_ids:
+                    block["content"] = "[photo removed: the owner switched the camera off]"
+        self._photo_ids.clear()
 
     def _count(self, response) -> None:
         """Running token and cost estimate for this session (cache writes at 125% of input)."""
@@ -72,9 +90,24 @@ class Agent:
             pin, pout, pcache = price
             self.usage["cost_usd"] += (inp * pin + cr * pcache + cw * pin * 1.25 + out * pout) / 1e6
 
-    async def send(self, user_text: str) -> None:
+    async def look_around(self) -> None:
+        """Nobody spoke: the robot looks through its camera and comments only if it's worth it."""
+        start = len(self.messages)
+        await self.send("(Nobody spoke. You are looking around by yourself: take one photo with capture_image. "
+                        "If something is new, funny or worth caring about, say one short sentence with speak. "
+                        "If nobody is there or nothing changed, stay silent.)", from_owner=False)
+        spoke = any(getattr(b, "type", "") == "tool_use" and b.name == "speak"
+                    for m in self.messages[start:] if m["role"] == "assistant" for b in m["content"])
+        if not spoke:
+            del self.messages[start:]  # nothing happened, so it shouldn't cost anything later
+
+    async def send(self, user_text: str, from_owner: bool = True) -> None:
         """Runs one user turn to completion, calling tools as Claude asks."""
         turn_start = len(self.messages)
+        if self.assistant:
+            user_text = f"[{datetime.now():%A %Y-%m-%d %H:%M}] {user_text}"
+            if from_owner:
+                self.assistant.turn += 1
         self.messages.append({"role": "user", "content": user_text})
 
         extra = {}
@@ -82,8 +115,10 @@ class Agent:
             # retry on a substitute model if a safety classifier declines
             extra = {"betas": [FALLBACK_BETA], "fallbacks": "default"}
 
-        for _ in range(MAX_STEPS_PER_TURN):
-            response = await self.client.beta.messages.create(
+        delta = getattr(self.ui, "text_delta", None)
+        for _ in range(self.cfg.max_steps):
+            # Streamed, so the words show up on the phone while Claude is still writing.
+            async with self.client.beta.messages.stream(
                 model=self.cfg.model,
                 max_tokens=self.cfg.max_tokens,
                 system=self.system,
@@ -93,12 +128,19 @@ class Agent:
                 output_config={"effort": self.cfg.effort},
                 cache_control={"type": "ephemeral"},  # caches tools + system + history between calls
                 **extra,
-            )
+            ) as stream:
+                if delta:
+                    async for event in stream:
+                        if event.type == "text":
+                            delta(event.text)
+                response = await stream.get_final_message()
             self._count(response)
 
             if response.stop_reason == "refusal":
                 # Drop the declined turn so the conversation stays usable.
                 del self.messages[turn_start:]
+                if hasattr(self.ui, "text_cancel"):
+                    self.ui.text_cancel()
                 self.ui.notice("Claude declined this request. Try rephrasing it.")
                 return
 
@@ -122,7 +164,8 @@ class Agent:
                     results.append(await self._run_tool(block))
             self.messages.append({"role": "user", "content": results})
 
-        self.ui.notice(f"Stopped after {MAX_STEPS_PER_TURN} tool steps in one turn.")
+        self.ui.notice(f"Stopped after {self.cfg.max_steps} tool steps in one turn "
+                       "(raise max_steps in config.json for longer jobs). Say 'continue' to go on.")
 
     async def _run_tool(self, block) -> dict:
         args = block.input if isinstance(block.input, dict) else {}
@@ -147,6 +190,14 @@ class Agent:
             return _error(block.id, f"Tool failed: {e!r}")
 
         self.ui.tool_result(block.name, True, _summary(content))
+        if block.name == "capture_image" and hub_tool.server == "robot-head":
+            self._photo_ids.add(block.id)
+        show = getattr(self.ui, "tool_image", None)
+        if show and isinstance(content, list):  # e.g. a SolidWorks screenshot or a camera photo
+            for b in content:
+                src = b.get("source") if isinstance(b, dict) and b.get("type") == "image" else None
+                if src and src.get("type") == "base64":
+                    show(block.name, src.get("media_type", "image/png"), src.get("data", ""))
         return {"type": "tool_result", "tool_use_id": block.id, "content": content}
 
 

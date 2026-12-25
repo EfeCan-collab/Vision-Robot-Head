@@ -12,6 +12,7 @@ Models (download once, ~40-50 MB): https://alphacephei.com/vosk/models
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import shlex
@@ -37,7 +38,9 @@ class Listener:
         self.model_path = model_path
         self.brain_url = brain_url.rstrip("/")
         self.brain_key = brain_key
-        self.wake_words = [w.lower() for w in wake_words if w.strip()]
+        self.base_wake_words = [w.strip().lower() for w in wake_words if w.strip()]
+        self.wake_words = list(self.base_wake_words)
+        self._model = None
         self.mic_cmd = mic_cmd
         self.follow_up_s = follow_up_s
         self.last_activity = 0.0
@@ -51,12 +54,36 @@ class Listener:
     def stop(self) -> None:
         self._stop.set()
 
+    # ------------------------------------------------------- wake words --
+    def set_wake_words(self, words: list[str]) -> None:
+        """The robot's own name(s). The word it was installed with always keeps working."""
+        self.wake_words = list(dict.fromkeys([w.strip().lower() for w in words if w.strip()] + self.base_wake_words))
+
+    def unknown_wake_words(self) -> list[str]:
+        """Wake words that are missing from the speech model's vocabulary, so it can never hear them."""
+        if self._model is None:
+            return []
+        return [w for w in self.wake_words
+                if any(self._model.vosk_model_find_word(part) < 0 for part in w.split())]
+
+    def has_wake_word(self, text: str) -> bool:
+        """True if a wake word was said. Longer names may differ a little ("robota", "jarvıs")."""
+        heard = text.lower().split()
+        for wake in self.wake_words:
+            n = len(wake.split())
+            for i in range(len(heard) - n + 1):
+                said = " ".join(heard[i:i + n])
+                if said == wake:
+                    return True
+                if len(wake) >= 5 and difflib.SequenceMatcher(None, said, wake).ratio() >= 0.8:
+                    return True
+        return False
+
     # ------------------------------------------------------------ logic --
     def should_send(self, text: str, now: float) -> bool:
         if not text:
             return False
-        lowered = f" {text.lower()} "
-        if any(f" {w} " in lowered for w in self.wake_words):
+        if self.has_wake_word(text):
             return True
         return now - max(self.last_activity, self.voice.speaking_until) < self.follow_up_s
 
@@ -93,7 +120,7 @@ class Listener:
 
         SetLogLevel(-1)
         log.info("loading speech model %s", self.model_path)
-        model = Model(self.model_path)
+        model = self._model = Model(self.model_path)
         while not self._stop.is_set():
             rec = KaldiRecognizer(model, RATE)
             proc = subprocess.Popen(shlex.split(self.mic_cmd), stdout=subprocess.PIPE)
