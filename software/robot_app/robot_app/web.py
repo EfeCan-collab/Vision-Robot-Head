@@ -65,6 +65,8 @@ def _set(d: dict, path: tuple, value) -> None:
 
 
 MAX_IMAGES_IN_HISTORY = 6
+ASSETS = {"head.webp": "image/webp", "robot.webp": "image/webp",
+          "onest-latin.woff2": "font/woff2", "onest-latin-ext.woff2": "font/woff2"}
 
 
 class WebUI:
@@ -393,7 +395,7 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
         return JSONResponse({
             "name": robot_name if robot_name != socket.gethostname() else "Robot Head",
             "short_name": "Robot", "start_url": "/", "display": "standalone",
-            "background_color": "#f6f5f2", "theme_color": "#2f6fde",
+            "background_color": "#ffffff", "theme_color": "#1f3a93",
             "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
                       {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}],
         }, media_type="application/manifest+json")
@@ -404,6 +406,14 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
             return Response(status_code=404)
         data = resources.files("robot_app").joinpath(f"web/icon-{size}.png").read_bytes()
         return Response(data, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+    async def asset(req: Request):
+        """Pictures and fonts of the phone app; nothing private."""
+        kind = ASSETS.get(req.path_params["name"])
+        if kind is None:
+            return Response(status_code=404)
+        data = resources.files("robot_app").joinpath(f"web/{req.path_params['name']}").read_bytes()
+        return Response(data, media_type=kind, headers={"Cache-Control": "max-age=86400"})
 
     async def get_config(req: Request):
         if not authorized(req):
@@ -550,6 +560,7 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
             Route("/classic", classic),
             Route("/manifest.webmanifest", manifest),
             Route("/icon-{size}.png", icon),
+            Route("/assets/{name}", asset),
             Route("/api/config", get_config, methods=["GET"]),
             Route("/api/config", put_config, methods=["PUT"]),
             Route("/api/utterance", utterance, methods=["POST"]),

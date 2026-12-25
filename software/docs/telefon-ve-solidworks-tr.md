@@ -13,14 +13,15 @@ telefon (web app) ──Tailscale/Wi-Fi──► robot (Pi, beyin) ──► evd
 1. Telefon robotla aynı Wi-Fi'dayken Safari'de (Android'de Chrome'da)
    `http://robothead.local:8790` adresini aç. Açılmazsa Pi'nin IP adresini
    kullan, örneğin `http://192.168.1.40:8790`.
-2. **Kayıt ol**: kullanıcı adı ve şifre seç, **Kod iste**'ye bas. Robot 4
+2. **Hesabını oluştur**: kullanıcı adı ve şifre seç, **Robottan kod iste**'ye bas. Robot 4
    haneli bir kodu sesli söyler, o kodu yaz. İlk hesap robotun sahibi olur.
    Başka bir telefondan sadece **Giriş yap** yeterli (kod gerekmez).
 3. iPhone'da Paylaş ⬆️ → **Ana Ekrana Ekle**'ye bas. Artık uygulama gibi
    açılır. Anahtar sadece telefonunda saklanır.
 
-Uygulamada sohbet var. Menüde (⋯) bağlı bilgisayarlar, model seçimi, maliyet
-ve yeni sohbet var.
+Uygulama hazır işlerle (çizim, baskı, dosya, kod) açılır, yazmaya başlayınca
+sohbete döner. Altta Ev, Notlar, Bakım ve Ayarlar sekmeleri var. Bağlı
+bilgisayarlar, model seçimi, maliyet ve hesabın **Ayarlar**'da.
 
 Hesaplar sadece robotta saklanır (şifreler karma olarak). Robotun cevabı
 yazılırken telefonda kelime kelime görünür. Bilgisayardan gelen görseller
@@ -78,7 +79,7 @@ Sonra RobotHead uygulamasında **MCP'ler → + MCP ekle** ile şunları gir:
 | Her kullanımda onay iste | İlk denemelerde açık kalsın |
 
 SolidWorks açık olmalı. MCP satırında "connected, N tools" yazınca hazır.
-Telefonda menüde bilgisayarının yanında araç sayısı görünür.
+Telefonda **Ayarlar**'da bilgisayarının yanında araç sayısı görünür.
 
 ## 5. Diğer hazır MCP'ler
 
@@ -97,7 +98,7 @@ Masaüstü uygulamasında **MCP'ler → Hazır MCP'ler** kısmında tek tıkla:
 ## 6. İpuçları
 
 * **Model:** Haiku en ucuzu ama çok adımlı CAD işlerinde zorlanabilir.
-  Çizim işleri için menüden **Sonnet 5.5**'e geç, iş bitince Haiku'ya dön.
+  Çizim işleri için **Ayarlar**'dan **Sonnet 5.5**'e geç, iş bitince Haiku'ya dön.
 * **Ölçüleri net yaz:** "40x20x5 mm plaka, köşelerden 5 mm içeride 4 adet
   M3 (3.2 mm) delik, ön yüzey XY düzlemi."
 * **Uzun işler:** Robot bir mesajda en fazla 60 araç adımı atar

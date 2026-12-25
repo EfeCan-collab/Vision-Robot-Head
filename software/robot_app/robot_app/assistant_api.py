@@ -11,6 +11,7 @@ from starlette.routing import Route
 
 from .assistant import Assistant, RobotUnreachable
 from .store import PERSONALITIES, parse_time
+from .tv import KEYS, TvError
 
 
 def assistant_routes(assistant: Assistant, authorized) -> list[Route]:
@@ -23,6 +24,8 @@ def assistant_routes(assistant: Assistant, authorized) -> list[Route]:
             try:
                 return JSONResponse(await handler(req))
             except RobotUnreachable as e:
+                return JSONResponse({"error": str(e)}, status_code=502)
+            except TvError as e:
                 return JSONResponse({"error": str(e)}, status_code=502)
             except (ValueError, TypeError, AttributeError, KeyError) as e:
                 return JSONResponse({"error": str(e) or repr(e)}, status_code=400)
@@ -79,6 +82,24 @@ def assistant_routes(assistant: Assistant, authorized) -> list[Route]:
     async def tvs(req: Request):
         return assistant.tvs.describe()
 
+    async def tv_control(req: Request):
+        """Remote control buttons in the app: straight to the TV, without asking Claude."""
+        body = await req.json()
+        name = str(body.get("tv", ""))
+        if "on" in body:
+            if body["on"] is True:
+                await assistant.tvs.turn_on(name)
+            else:
+                await assistant.tvs.use(name, lambda tv: tv.power(False))
+        else:
+            if body["key"] not in KEYS:
+                raise ValueError(f"unknown button; use {', '.join(KEYS)}")
+            await assistant.tvs.use(name, lambda tv: tv.keys([body["key"]]))
+        return {"ok": True}
+
+    async def health(req: Request):
+        return await assistant.robot_health((await req.json())["action"] if req.method == "POST" else None)
+
     return [
         Route("/api/profile", guarded(profile), methods=["GET", "PUT"]),
         Route("/api/voices", guarded(voices), methods=["GET"]),
@@ -91,4 +112,6 @@ def assistant_routes(assistant: Assistant, authorized) -> list[Route]:
         Route("/api/memories", guarded(memories), methods=["GET"]),
         Route("/api/memories/{id}", guarded(remove("memories")), methods=["DELETE"]),
         Route("/api/tvs", guarded(tvs), methods=["GET"]),
+        Route("/api/tvs/control", guarded(tv_control), methods=["POST"]),
+        Route("/api/health", guarded(health), methods=["GET", "POST"]),
     ]

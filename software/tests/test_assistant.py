@@ -33,6 +33,9 @@ from robot_app.config import AppConfig
 from robot_app.mcp_hub import HubTool, McpHub
 from robot_app.store import FMT, Store, parse_time
 from robot_app.tv import TvManager, first_video
+from robot_head import health
+from robot_head.head import Head, load_calibration
+from robot_head.link import LinkError, SimLink
 from robot_head.listen import Listener
 from robot_head.media import Camera, CameraOff, Voice, _shift_pitch
 from robot_head.settings import RobotSettings
@@ -140,7 +143,15 @@ def test_robot_settings(tmp: Path) -> None:
     _shift_pitch(str(wav), 6)
     with wave.open(str(wav)) as w:
         assert w.getframerate() == round(16000 * 2 ** 0.5) and w.getnframes() == 1600
-    print("OK: camera switch, voice settings, wake words")
+
+    class DeadLink(SimLink):
+        def command(self, line, timeout=1.0):
+            raise LinkError("no reply from ESP32")
+
+    h = health.read(Head(DeadLink(), load_calibration(None)), cam, voice)
+    assert h["controller"]["ok"] is False and h["face_board"] is None and h["fan"] is None, h
+    assert health._flag("OK PONG pca1=0 pca2=1", "pca1") is False and health._flag("OK PONG", "pca1") is None
+    print("OK: camera switch, voice settings, wake words, maintenance readings")
 
 
 async def test_tv(tmp: Path) -> None:
@@ -334,7 +345,7 @@ async def test_end_to_end(tmp: Path) -> None:
 
             # every endpoint needs the key
             async with httpx2.AsyncClient(base_url=brain_url) as stranger:
-                for path in ("profile", "camera", "notes", "calendar", "memories", "tvs", "voices"):
+                for path in ("profile", "camera", "notes", "calendar", "memories", "tvs", "voices", "health"):
                     assert (await stranger.get(f"/api/{path}")).status_code == 403, path
 
             # a new name and character are used in the very next request, and by the microphone
@@ -393,10 +404,31 @@ async def test_end_to_end(tmp: Path) -> None:
             await http.delete(f"/api/memories/{memory['id']}")
             assert (await http.get("/api/memories")).json() == []
 
+            # maintenance: real readings, switches, and nothing invented for missing sensors
+            h = (await http.get("/api/health")).json()
+            assert h["simulated"] and h["controller"]["ok"] and h["face_board"] and h["body_board"], h
+            assert h["neck"] == {"on": False, "calibrated": False} and h["camera_enabled"] is True, h
+            assert h["head_temp_c"] is None and h["servo_current_a"] is None
+            for action, fan in (("fan_off", False), ("fan_on", True)):
+                assert (await http.post("/api/health", json={"action": action})).json()["fan"] is fan
+            assert (await http.post("/api/health", json={"action": "test_jaw"})).status_code == 200
+            assert (await http.post("/api/health", json={"action": "test_neck"})).status_code == 400
+            assert (await http.post("/api/health", json={"action": "explode"})).status_code == 400
+            assert not any("health" in t["name"] for t in calls[0]["tools"])
+
+            # TV buttons without a TV, and the pictures the phone app needs
+            assert (await http.post("/api/tvs/control", json={"key": "pause"})).status_code == 502
+            assert (await http.post("/api/tvs/control", json={"key": "nope"})).status_code == 400
+            page = (await http.get("/")).text
+            for name in ("head.webp", "robot.webp", "onest-latin.woff2", "onest-latin-ext.woff2"):
+                assert f"/assets/{name}" in page and (await http.get(f"/assets/{name}")).status_code == 200, name
+            assert (await http.get("/assets/phone.html")).status_code == 404
+
             # robot gone: the app must not claim that the camera is off
             procs[1].terminate()
             procs[1].wait()
             assert (await http.put("/api/camera", json={"enabled": False})).status_code == 502
+            assert (await http.get("/api/health")).status_code == 502
             await robot.aclose()
         print("OK: end to end")
     finally:

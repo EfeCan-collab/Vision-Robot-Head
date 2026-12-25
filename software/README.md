@@ -169,10 +169,22 @@ instead of a window). The older terminal companion still works:
 
 ## 6. The phone app
 
-Open `http://robothead.local:8790` on your phone (same Wi-Fi), tap **Get a
-code**, type the code the robot says, then **Add to Home Screen**. It works
-like an app: chat, approval cards for your computer's MCP tools, model
-picker and cost. Pairing locks for an hour after 15 wrong codes. Turkish
+Open `http://robothead.local:8790` on your phone (same Wi-Fi), choose a
+username and password, type the code the robot says, then **Add to Home
+Screen**. It works like an app with five tabs:
+
+* **Chat:** opens on shortcuts for your computer (draw, print, send a file,
+  write code) and turns into the conversation as soon as you type. Approval
+  cards for your computer's MCP tools appear here.
+* **Home:** TV remote buttons, which go straight to the TV without Claude.
+* **Notes:** notes and the calendar.
+* **Care:** the state of the robot's parts, with movement tests, the fan and
+  servo power. Servos send nothing back, so a test needs your eyes. Head
+  temperature and servo current show "No sensor": the firmware doesn't measure
+  them.
+* **Settings:** camera, name, voice, personality, Claude key, model and cost.
+
+Pairing locks for an hour after 15 wrong codes. Turkish
 guide for phone + SolidWorks: [docs/telefon-ve-solidworks-tr.md](docs/telefon-ve-solidworks-tr.md).
 The old chat page is at `/classic?k=<app key>`.
 
