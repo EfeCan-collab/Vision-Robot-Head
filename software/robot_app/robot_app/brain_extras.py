@@ -133,9 +133,9 @@ class Pairing:
         task.add_done_callback(self._tasks.discard)
         return JSONResponse({"pair_id": req.id, "expires_in": PAIR_TTL_S})
 
-    async def finish(self, request: Request):
+    def verify(self, body: dict) -> JSONResponse | None:
+        """Checks a pairing code. None if it's right (and uses it up), else the error response."""
         self._cleanup()
-        body = await _json(request)
         req = self.requests.get(str(body.get("pair_id", "")))
         if req is None:
             return JSONResponse({"error": "pairing expired, start again"}, status_code=404)
@@ -150,7 +150,11 @@ class Pairing:
                 return JSONResponse({"error": "too many wrong codes, start again"}, status_code=403)
             return JSONResponse({"error": "wrong code", "tries_left": PAIR_MAX_TRIES - req.tries}, status_code=403)
         del self.requests[req.id]
-        return JSONResponse({"key": self.key})
+        return None
+
+    async def finish(self, request: Request):
+        error = self.verify(await _json(request))
+        return error or JSONResponse({"key": self.key})
 
 
 async def _json(request: Request) -> dict:

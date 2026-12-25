@@ -129,10 +129,13 @@ def main(argv: list[str] | None = None) -> None:
         if rest[:1] == ["home_assistant"]:
             from .builtin.home_assistant import main as ha_main
             return ha_main(rest[1:])
+        if rest[:1] == ["claude_code"]:
+            from .builtin.claude_code import main as cc_main
+            return cc_main(rest[1:])
         if rest[:1] == ["robot"]:
             from .bridge import main as bridge_main
             return bridge_main(rest[1:])
-        raise SystemExit("usage: python -m robot_app mcp [home_assistant|robot]")
+        raise SystemExit("usage: python -m robot_app mcp [home_assistant|claude_code|robot]")
     if cmd == "app":
         from .desktop import main as desktop_main
         return desktop_main(rest)

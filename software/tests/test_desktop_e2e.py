@@ -27,13 +27,15 @@ import httpx2
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from websockets.asyncio.client import connect
 
 HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE / "fixtures"))
+from fake_claude import sse_body  # noqa: E402
 ROBOT_PORT, BRAIN_PORT, APP_PORT, API_PORT = 8789, 8788, 8787, 8786
 PY = sys.executable
 BRAIN = f"http://127.0.0.1:{BRAIN_PORT}"
@@ -46,9 +48,12 @@ async def fake_claude(request: Request):
     done = isinstance(last, list) and last and last[0].get("type") == "tool_result"
     content = ([{"type": "text", "text": "Done"}] if done else
                [{"type": "tool_use", "id": "n1", "name": "save_note", "input": {"text": "from the app"}}])
-    return JSONResponse({"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
-                         "stop_reason": "end_turn" if done else "tool_use", "stop_sequence": None,
-                         "content": content, "usage": {"input_tokens": 100, "output_tokens": 10}})
+    msg = {"id": "msg_1", "type": "message", "role": "assistant", "model": body["model"],
+           "stop_reason": "end_turn" if done else "tool_use", "stop_sequence": None,
+           "content": content, "usage": {"input_tokens": 100, "output_tokens": 10}}
+    if body.get("stream"):
+        return Response(sse_body(msg), media_type="text/event-stream")
+    return JSONResponse(msg)
 
 
 async def wait_ws(ws, pred, timeout=30, seen=None):
@@ -187,12 +192,32 @@ async def main() -> None:
             assert page.status_code == 200 and "manifest.webmanifest" in page.text
             assert (await c.get(BRAIN + "/manifest.webmanifest")).json()["display"] == "standalone"
             assert (await c.get(BRAIN + "/icon-180.png")).headers["content-type"] == "image/png"
+            assert (await c.get(BRAIN + "/api/account/status")).json() == {"has_accounts": False}
             async with connect(f"ws://127.0.0.1:{BRAIN_PORT}/ws?k=brain-key") as brain_ws:
                 pid = (await c.post(BRAIN + "/api/pair/start", json={"device": "iPhone"})).json()["pair_id"]
                 ev = await wait_ws(brain_ws, lambda e: e["type"] == "notice" and "Pairing code for iPhone" in e["text"])
-                r = await c.post(BRAIN + "/api/pair/finish", json={"pair_id": pid, "code": ev["text"][-4:]})
-                assert r.json()["key"] == "brain-key"
-            print("phone app pairs with the spoken code")
+                weak = await c.post(BRAIN + "/api/account/signup", json={
+                    "pair_id": pid, "code": ev["text"][-4:], "username": "efe", "password": "short"})
+                assert weak.status_code == 400, weak.text
+                r = await c.post(BRAIN + "/api/account/signup", json={
+                    "pair_id": pid, "code": ev["text"][-4:], "username": "Efe", "password": "robot-pass-1"})
+                assert r.status_code == 200, r.text
+                signup = r.json()
+            assert signup["role"] == "owner" and signup["username"] == "efe"
+            token = signup["token"]
+            assert (await c.get(BRAIN + "/api/account/me", headers={"X-App-Key": token})).json()["username"] == "efe"
+            assert (await c.get(BRAIN + "/api/config", headers={"X-App-Key": token})).status_code == 200
+            stored = (brain_dir / "accounts.json").read_text()
+            assert "robot-pass-1" not in stored and token not in stored, "passwords and tokens must be hashed"
+            bad = await c.post(BRAIN + "/api/account/login", json={"username": "efe", "password": "nope-nope"})
+            assert bad.status_code == 403
+            r = await c.post(BRAIN + "/api/account/login", json={"username": "efe", "password": "robot-pass-1"})
+            token2 = r.json()["token"]
+            async with connect(f"ws://127.0.0.1:{BRAIN_PORT}/ws?k={token2}") as ws:
+                await wait_ws(ws, lambda e: e["type"] == "status")
+            await c.post(BRAIN + "/api/account/logout", headers={"X-App-Key": token2})
+            assert (await c.get(BRAIN + "/api/config", headers={"X-App-Key": token2})).status_code == 403
+            print("phone account: sign up with the spoken code, log in, log out")
 
             # 4c. approve a laptop tool from the phone; the card in the app window goes away
             async with connect(f"ws://127.0.0.1:{BRAIN_PORT}/ws?k=brain-key") as phone_ws, \

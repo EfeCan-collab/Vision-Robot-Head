@@ -31,6 +31,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from .accounts import Accounts
 from .agent import MODELS, Agent
 from .assistant import Assistant, RobotUnreachable
 from .assistant_api import assistant_routes
@@ -63,31 +64,63 @@ def _set(d: dict, path: tuple, value) -> None:
     d[path[-1]] = value
 
 
+MAX_IMAGES_IN_HISTORY = 6
+
+
 class WebUI:
     """AgentUI that forwards events to every open browser tab."""
 
     def __init__(self) -> None:
         self.sockets: set[WebSocket] = set()
         self.pending: dict[str, asyncio.Future] = {}
-        self.open_cards: dict[str, dict] = {}  # approval cards still waiting, re-sent to pages that reconnect
+        self.open_cards: dict[str, dict] = {}
+        self._live: str | None = None  # id of the reply being streamed
+        self._send_lock = asyncio.Lock()  # approval cards still waiting, re-sent to pages that reconnect
         self.agent: Agent | None = None
         self.history: list[dict] = []  # replayed to tabs that connect later
 
     async def _send(self, event: dict, keep: bool = True) -> None:
-        if keep and event["type"] in ("user", "text", "tool_call", "tool_result", "notice"):
-            self.history = (self.history + [event])[-300:]
-        for ws in list(self.sockets):
-            try:
-                await ws.send_json(event)
-            except Exception:
-                self.sockets.discard(ws)
+        if keep and event["type"] in ("user", "text", "tool_call", "tool_result", "notice", "image"):
+            history = self.history + [event]
+            images = [e for e in history if e["type"] == "image"]
+            if len(images) > MAX_IMAGES_IN_HISTORY:  # pictures are big; keep only the latest few
+                drop = {id(e) for e in images[:-MAX_IMAGES_IN_HISTORY]}
+                history = [e for e in history if id(e) not in drop]
+            self.history = history[-300:]
+        async with self._send_lock:  # FIFO, so streamed pieces arrive in order
+            for ws in list(self.sockets):
+                try:
+                    await ws.send_json(event)
+                except Exception:
+                    self.sockets.discard(ws)
 
     def _fire(self, event: dict) -> None:
         asyncio.get_running_loop().create_task(self._send(event))
 
     # AgentUI protocol
+    def tool_image(self, name: str, media_type: str, data: str) -> None:
+        if media_type.startswith("image/") and len(data) < 4_000_000:
+            self._fire({"type": "image", "name": name, "src": f"data:{media_type};base64,{data}"})
+
+    def text_delta(self, delta: str) -> None:
+        """Part of a reply while Claude is still writing (not kept in history)."""
+        if self._live is None:
+            self._live = secrets.token_hex(4)
+        self.loop_fire({"type": "text_delta", "id": self._live, "text": delta}, keep=False)
+
+    def text_cancel(self) -> None:
+        if self._live is not None:
+            self.loop_fire({"type": "text_cancel", "id": self._live}, keep=False)
+            self._live = None
+
     def text(self, text: str) -> None:
-        self._fire({"type": "text", "text": text})
+        event = {"type": "text", "text": text}
+        if self._live is not None:
+            event["id"], self._live = self._live, None
+        self._fire(event)
+
+    def loop_fire(self, event: dict, keep: bool) -> None:
+        asyncio.get_running_loop().create_task(self._send(event, keep=keep))
 
     def tool_call(self, server: str, name: str, args: dict) -> None:
         self._fire({"type": "tool_call", "server": server, "name": name, "args": args})
@@ -139,13 +172,20 @@ class Session:
         self.assistant = Assistant(Store(config_path.parent / "assistant.json"),
                                    TvManager(config_path.parent / "tvs.json"))
         self.assistant.on_change = self.show_assistant
-        self.assistant.on_camera_off = lambda: self.agent and self.agent.forget_photos()
+        self.assistant.on_camera_off = self.forget_photos
         self._last_look = time.monotonic()
 
     async def show_assistant(self) -> None:
         """Tells open pages about the camera, the name and anything that waits for a yes."""
         a = self.assistant
         await self.set_status(camera=a.camera_on, robot_name=a.store.profile["name"], pending=a.pending_list())
+
+    async def forget_photos(self) -> None:
+        """The camera was switched off: its photos leave the conversation and the open pages."""
+        if self.agent:
+            self.agent.forget_photos()
+        self.ui.history = [e for e in self.ui.history if not (e["type"] == "image" and e["name"] == "capture_image")]
+        await self.ui._send({"type": "history", "events": self.ui.history}, keep=False)
 
     async def background(self) -> None:
         """Announces calendar events and, if the owner wants it, looks around now and then."""
@@ -320,6 +360,10 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
             await speak.tool.call({"text": f"{spaced}. {spaced}.", "emotion": "happy"})
 
     pairing = Pairing(key, tell_pair_code)
+    accounts = Accounts(config_path.parent / "accounts.json")
+
+    async def signup(req: Request):
+        return await accounts.signup(req, pairing)
     local_hosts = {"127.0.0.1", "localhost"}
 
     def authorized(req) -> bool:
@@ -327,7 +371,8 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
         if local_only and host not in local_hosts:
             return False
         got = req.query_params.get("k") or req.headers.get("x-app-key", "")
-        return secrets.compare_digest(got.encode(), key.encode())
+        # the robot's app key (paired computers) or a personal account's session token (phones)
+        return secrets.compare_digest(got.encode(), key.encode()) or accounts.user_for(got) is not None
 
     def page(name: str) -> str:
         return resources.files("robot_app").joinpath(f"web/{name}").read_text(encoding="utf-8")
@@ -511,6 +556,14 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
             Route("/api/info", info, methods=["GET"]),
             Route("/api/pair/start", pairing.start, methods=["POST"]),
             Route("/api/pair/finish", pairing.finish, methods=["POST"]),
+            Route("/api/account/status", accounts.status, methods=["GET"]),
+            Route("/api/account/signup", signup, methods=["POST"]),
+            Route("/api/account/login", accounts.login, methods=["POST"]),
+            Route("/api/account/me", accounts.me, methods=["GET"]),
+            Route("/api/account/logout", accounts.logout, methods=["POST"]),
+            Route("/api/account/password", accounts.change_password, methods=["POST"]),
+            Route("/api/account/users", accounts.list_users, methods=["GET"]),
+            Route("/api/account/remove", accounts.remove_user, methods=["POST"]),
             Route("/robot-mcp", robot_mcp, methods=["GET", "POST", "DELETE"]),
             WebSocketRoute("/ws", ws_endpoint),
             WebSocketRoute("/companion", companion_ws),

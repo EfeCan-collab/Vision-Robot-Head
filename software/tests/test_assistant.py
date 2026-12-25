@@ -21,19 +21,26 @@ import httpx2
 import uvicorn
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import Response
 from starlette.routing import Route
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedOK
 
+from anthropic import AsyncAnthropic
 from robot_app import tv as tvmod
+from robot_app.agent import Agent
+from robot_app.config import AppConfig
+from robot_app.mcp_hub import HubTool, McpHub
 from robot_app.store import FMT, Store, parse_time
 from robot_app.tv import TvManager, first_video
 from robot_head.listen import Listener
 from robot_head.media import Camera, CameraOff, Voice, _shift_pitch
 from robot_head.settings import RobotSettings
 
-API_PORT, ROBOT_PORT, BRAIN_PORT = 8788, 8789, 8787
+sys.path.insert(0, str(Path(__file__).parent / "fixtures"))
+from fake_claude import sse_body  # noqa: E402
+
+API_PORT, ROBOT_PORT, BRAIN_PORT = 8778, 8779, 8777
 PY = sys.executable
 
 
@@ -250,9 +257,38 @@ async def messages(request: Request):
         step = step(body)
     content = ([{"type": "tool_use", "id": f"t{len(received)}", "name": step[0], "input": step[1]}]
                if step else [{"type": "text", "text": f"end {len(received)}"}])
-    return JSONResponse({"id": f"msg_{len(received)}", "type": "message", "role": "assistant", "model": body["model"],
-                         "stop_reason": "tool_use" if step else "end_turn", "stop_sequence": None, "content": content,
-                         "usage": {"input_tokens": 1, "output_tokens": 1}})
+    return Response(sse_body({
+        "id": f"msg_{len(received)}", "type": "message", "role": "assistant", "model": body["model"],
+        "stop_reason": "tool_use" if step else "end_turn", "stop_sequence": None, "content": content,
+        "usage": {"input_tokens": 1, "output_tokens": 1}}), media_type="text/event-stream")
+
+
+async def test_look_around() -> None:
+    """Looking around by itself leaves no trace unless the robot had something to say."""
+    def handler(request):
+        body = json.loads(request.content)
+        step = script.pop(0) if script else None
+        content = ([{"type": "tool_use", "id": f"l{len(script)}", "name": step[0], "input": step[1]}]
+                   if step else [{"type": "text", "text": "ok"}])
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, text=sse_body({
+            "id": "m", "type": "message", "role": "assistant", "model": body["model"], "content": content,
+            "stop_reason": "tool_use" if step else "end_turn", "stop_sequence": None,
+            "usage": {"input_tokens": 1, "output_tokens": 1}}))
+
+    hub = McpHub([])
+    for name in ("capture_image", "speak"):
+        tool = mock.Mock(to_dict=lambda n=name: {"name": n, "input_schema": {"type": "object"}},
+                         call=mock.AsyncMock(return_value="done"))
+        hub.tools[name] = HubTool("robot-head", name, tool, False)
+    client = AsyncAnthropic(api_key="x", http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+    agent = Agent(AppConfig(), hub, mock.Mock(spec=["text", "tool_call", "tool_result", "notice"]), client=client)
+    script[:] = [("capture_image", {})]
+    await agent.look_around()
+    assert agent.messages == []
+    script[:] = [("capture_image", {}), ("speak", {"text": "Yeni gözlük!"})]
+    await agent.look_around()
+    assert len(agent.messages) == 6
+    print("OK: looking around")
 
 
 async def test_end_to_end(tmp: Path) -> None:
@@ -341,6 +377,9 @@ async def test_end_to_end(tmp: Path) -> None:
                               ("camera_on", {}), lambda b: ("confirm_pending", {
                                   "pending_id": json.loads(result_of(b))["pending_id"]}))
             assert '"type": "image"' not in json.dumps(calls[-1]["messages"])
+            async with connect(f"ws://127.0.0.1:{BRAIN_PORT}/ws?k=app-key") as page:  # nor in a page opened now
+                kinds = [e["type"] for e in json.loads(await page.recv())["events"]]
+                assert "user" in kinds and "image" not in kinds, kinds
             assert "switched off" in result_of(calls[2]) and "hasn't answered" in result_of(calls[-1])
             assert (await http.get("/api/camera")).json()["enabled"] is False
             assert not any("robot_settings" in t["name"] for t in calls[0]["tools"])
@@ -375,6 +414,7 @@ async def main() -> None:
     test_store(tmp / "store")
     test_robot_settings(tmp / "settings")
     await test_tv(tmp / "tv")
+    await test_look_around()
     await test_end_to_end(tmp / "e2e")
     print("OK: all checks passed")
 

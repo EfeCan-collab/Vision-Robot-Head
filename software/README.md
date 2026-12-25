@@ -176,6 +176,22 @@ picker and cost. Pairing locks for an hour after 15 wrong codes. Turkish
 guide for phone + SolidWorks: [docs/telefon-ve-solidworks-tr.md](docs/telefon-ve-solidworks-tr.md).
 The old chat page is at `/classic?k=<app key>`.
 
+**Accounts.** The phone app has sign up / log in. Accounts live only on the
+robot (`~/.config/robothead/accounts.json`: scrypt password hashes and
+hashed session tokens). Signing up needs the code the robot says out loud;
+the first account is the owner, who can list and remove the others
+(`/api/account/users`, `/api/account/remove`). Wrong passwords are
+rate-limited. Note: everyone on one robot still shares one conversation.
+
+**Ready-made MCPs** (desktop app → MCPs): Claude Code (built in: the robot
+hands coding jobs to Claude Code in a projects folder and reports back),
+Files, SolidWorks, 3D printer (`mcp-3d-printer-server`: Bambu, OctoPrint,
+Klipper, Prusa…) and Outlook (`outlook-desktop-mcp`). Pictures that tools
+return (CAD screenshots, camera photos) show up in the chat.
+
+Replies are streamed, so text appears on the phone while Claude is still
+writing.
+
 In the desktop app, closing the window keeps it running in the background
 (open RobotHead again to bring it back, or use **Quit** in Settings), and
 the packaged app can start with Windows.
@@ -190,6 +206,34 @@ and on your laptop or phone. Then use the Pi's Tailscale name instead of
 Servers that should work even when the laptop is off, such as remote MCP
 servers with a URL, go in the chat page's **Settings → MCP servers**.
 Laptop programs belong under "On this computer".
+
+## Your assistant: name, character, notes, calendar, TV, camera
+
+Everything here works by just talking to the robot. The app uses the same data
+through `/api/profile`, `/api/voices`, `/api/camera`, `/api/notes`, `/api/calendar`,
+`/api/memories` and `/api/tvs` (all need the app key or a login).
+
+| Say, for example | What happens |
+|---|---|
+| "From now on your name is Jarvis" | New name, and the microphone listens for it. "Robot" always works too. If speech recognition doesn't know the name, the robot tells you and asks for a similar word. |
+| "Be funnier", "speak slower and deeper" | Character presets (friendly, calm, funny, professional, motivator) plus your own words; voice, speed, pitch and volume. |
+| "I drink my coffee without sugar" | It remembers lasting facts about you. Ask it to forget any of them. |
+| "Take a note: buy M3x10 screws" | Notes, searchable. |
+| "I have the dentist tomorrow at 3" | It proposes a calendar event, reads it back, and adds it only after you say yes. It reminds you out loud 30 minutes before (or whenever you like). |
+| "Find my TV" | Pairs with an Android TV / Google TV, Samsung or LG TV on your Wi-Fi (once). |
+| "Turn on the TV and play lofi on YouTube", "pause" | YouTube videos start directly. |
+| "Open Netflix" | Opens the app. A specific film starts directly only on Android TV and only if the robot knows its exact link; otherwise it helps you search. |
+| "Turn your camera off" | Off at once, and photos leave the conversation. Stays off after a restart. |
+| "Look around every 30 minutes" | Off by default. It takes a photo now and then (9:00 to 22:00) and comments only if there is something to say. |
+
+* The camera switch is enforced by the robot server and is not an AI tool. The
+  AI can turn the camera off, but turning it on needs your yes in a later
+  message or a tap in the app.
+* Memories, notes and calendar are in `~/.config/robothead/assistant.json` on
+  the robot. TV pairing keys are in `tvs.json` next to it. Everyone with an
+  account on the robot sees the same notes and calendar.
+* TV control was tested against simulated TVs only. If a TV doesn't wake up over
+  Wi-Fi, turn on its "wake on LAN" / "turn on via Wi-Fi" setting.
 
 ## Security notes
 
@@ -225,8 +269,10 @@ Automatic tests (no API key needed):
 
 ```bash
 python tests/test_sim_e2e.py      # robot tools through the agent loop
+python tests/test_assistant.py    # name, memory, notes, calendar, camera switch, TV
 python tests/test_brain_e2e.py    # brain + robot + laptop companion + voice, with a fake Claude API
-python tests/test_desktop_e2e.py  # desktop app: find, pair, API key, laptop MCP + approval, Claude Desktop
+python tests/test_desktop_e2e.py  # desktop app + phone: find, pair, accounts, laptop MCP + approvals, Claude Desktop
+python tests/test_claude_code.py  # built-in Claude Code MCP (Linux/macOS)
 ```
 
 ## Making a release

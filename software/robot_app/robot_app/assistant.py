@@ -47,7 +47,7 @@ class Assistant:
         self.turn = 0  # counts messages from the owner
         self.pending: dict[str, dict] = {}
         self.on_change = None  # async callback: something the app shows has changed
-        self.on_camera_off = None  # callback: forget the photos in the conversation
+        self.on_camera_off = None  # async callback: forget the photos in the conversation
 
     # --------------------------------------------------------- prompt --
     def prompt(self) -> str:
@@ -131,7 +131,7 @@ class Assistant:
     async def set_camera(self, enabled: bool) -> None:
         await self.robot_settings({"camera_enabled": enabled})
         if not enabled and self.on_camera_off:
-            self.on_camera_off()
+            await self.on_camera_off()
         await self._changed()
 
     async def _changed(self) -> None:
