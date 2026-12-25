@@ -17,7 +17,9 @@ import json
 import logging
 import secrets
 import socket
+import time
 import webbrowser
+from datetime import datetime
 from importlib import resources
 from pathlib import Path
 
@@ -30,13 +32,19 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .agent import MODELS, Agent
+from .assistant import Assistant, RobotUnreachable
+from .assistant_api import assistant_routes
 from .brain_extras import Announcer, Pairing, proxy_robot_mcp
 from .companion_link import CompanionConnection, attach, detach
 from .config import load_config, read_raw, write_raw
 from .mcp_hub import McpHub
+from .store import FMT, Store
+from .tv import TvManager
 
 log = logging.getLogger(__name__)
 
+REMINDER_CHECK_S = 10
+LOOK_AROUND_HOURS = range(9, 22)  # never comments on what it sees at night
 SECRET_FIELDS = [("api_key",), ("robot", "token"), ("home_assistant", "token")]
 MASK = "••••••••"
 
@@ -128,6 +136,57 @@ class Session:
         self.hub: McpHub | None = None
         self.agent: Agent | None = None
         self.companions: dict[str, tuple[CompanionConnection, list[dict]]] = {}
+        self.assistant = Assistant(Store(config_path.parent / "assistant.json"),
+                                   TvManager(config_path.parent / "tvs.json"))
+        self.assistant.on_change = self.show_assistant
+        self.assistant.on_camera_off = lambda: self.agent and self.agent.forget_photos()
+        self._last_look = time.monotonic()
+
+    async def show_assistant(self) -> None:
+        """Tells open pages about the camera, the name and anything that waits for a yes."""
+        a = self.assistant
+        await self.set_status(camera=a.camera_on, robot_name=a.store.profile["name"], pending=a.pending_list())
+
+    async def background(self) -> None:
+        """Announces calendar events and, if the owner wants it, looks around now and then."""
+        while True:
+            await asyncio.sleep(REMINDER_CHECK_S)
+            try:
+                for event, start in self.assistant.store.due_reminders(datetime.now()):
+                    await self.announce(event, start)
+                self._maybe_look_around()
+                await self._retry_robot()
+            except Exception:
+                log.exception("background check failed")
+
+    async def announce(self, event: dict, start: datetime) -> None:
+        turkish = self.assistant.speaks_turkish
+        when = "" if len(event["start"]) <= 10 else f"{start:%H:%M}"
+        text = f"{'Hatırlatma' if turkish else 'Reminder'}: {event['title']}" + (f", {when}" if when else "")
+        self.ui.notice(f"📅 {text} ({start.strftime(FMT)})")
+        speak = self.hub.tools.get("speak") if self.hub else None
+        if speak:
+            try:
+                await speak.tool.call({"text": text, "emotion": "happy"})
+            except Exception:
+                log.exception("could not say the reminder out loud")
+
+    async def _retry_robot(self) -> None:
+        """The robot server may start later than the brain (e.g. at boot): connect once it answers."""
+        if self.status.get("state") == "ready" and self.status["servers"].get("robot-head", "").startswith("failed"):
+            try:
+                await self.assistant.robot_settings()
+            except (RobotUnreachable, ValueError):
+                return
+            await self.queue.put(("reload", None))
+
+    def _maybe_look_around(self) -> None:
+        minutes = self.assistant.store.profile["camera_comments_minutes"]
+        if (minutes and self.assistant.camera_on and not self.status.get("busy") and self.queue.empty()
+                and datetime.now().hour in LOOK_AROUND_HOURS
+                and time.monotonic() - self._last_look >= minutes * 60):
+            self._last_look = time.monotonic()
+            self.queue.put_nowait(("look", None))
 
     async def refresh_tools(self) -> None:
         hub = self.hub
@@ -171,10 +230,12 @@ class Session:
             await self.set_status(state="connecting", error=None, model=cfg.model)
             async with McpHub(cfg.servers) as hub:
                 self.hub = hub
+                self.assistant.robot = next((s for s in cfg.servers if s.name == "robot-head" and s.enabled), None)
+                self.assistant.attach(hub)
                 for conn, specs in self.companions.values():
                     attach(hub, conn, specs)
                 try:
-                    agent = Agent(cfg, hub, self.ui)
+                    agent = Agent(cfg, hub, self.ui, assistant=self.assistant)
                 except anthropic.AnthropicError as e:
                     agent = None
                     await self.set_status(error=f"Claude client: {e}")
@@ -182,6 +243,8 @@ class Session:
                 needs_setup = not (cfg.api_key or _env_key())
                 await self.set_status(state="ready", needs_setup=needs_setup, model=cfg.model)
                 await self.refresh_tools()
+                await self.assistant.sync_robot()
+                await self.show_assistant()
                 try:
                     if not await self._serve(agent):
                         return
@@ -200,15 +263,21 @@ class Session:
                 agent.reset()
                 self.ui.history.clear()
                 await self.ui._send({"type": "cleared"}, keep=False)
-            if kind in ("chat", "voice"):
-                await self.ui._send({"type": "user", "text": payload, "voice": kind == "voice"})
+            if kind == "look" and (agent is None or self.status.get("needs_setup") or not self.assistant.camera_on):
+                continue  # the camera may have been switched off while this waited
+            if kind in ("chat", "voice", "look"):
+                if kind != "look":
+                    await self.ui._send({"type": "user", "text": payload, "voice": kind == "voice"})
                 if agent is None or self.status.get("needs_setup"):
                     self.ui.notice("Add your Claude API key in Settings first (console.anthropic.com → API keys).")
                     continue
                 await self.set_status(busy=True)
                 try:
                     # Tell Claude when the words were heard by the microphone, so it answers out loud.
-                    await agent.send(f"(heard through your microphone) {payload}" if kind == "voice" else payload)
+                    if kind == "look":
+                        await agent.look_around()
+                    else:
+                        await agent.send(f"(heard through your microphone) {payload}" if kind == "voice" else payload)
                 except anthropic.AuthenticationError:
                     self.ui.notice("Your API key was rejected. Check it in Settings.")
                 except anthropic.RateLimitError:
@@ -417,10 +486,13 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
     @contextlib.asynccontextmanager
     async def lifespan(app):
         task = asyncio.create_task(session.run())
+        background = asyncio.create_task(session.background())
         if announce and not local_only:
             await announcer.start()
         yield
         await announcer.stop()
+        background.cancel()
+        await session.assistant.tvs.close()
         await session.queue.put(("stop", None))
         try:
             await asyncio.wait_for(task, timeout=5)
@@ -442,6 +514,7 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
             Route("/robot-mcp", robot_mcp, methods=["GET", "POST", "DELETE"]),
             WebSocketRoute("/ws", ws_endpoint),
             WebSocketRoute("/companion", companion_ws),
+            *assistant_routes(session.assistant, authorized),
         ],
         lifespan=lifespan,
     )

@@ -18,6 +18,14 @@ dependencies = [
     "pywebview>=5; sys_platform == 'win32' or sys_platform == 'darwin'",
 ]
 
+[project.optional-dependencies]
+# TV control over Wi-Fi (Android TV, Samsung, LG); needed on the Pi only
+tv = [
+    "androidtvremote2>=0.2",
+    "samsungtvws[async]>=2.7",
+    "aiowebostv>=0.4",
+]
+
 [project.scripts]
 robot-app = "robot_app.cli:main"
 

@@ -57,6 +57,7 @@
       <span class="dot" id="dot"></span>
       <h1>Robot Head</h1>
       <span id="busy" class="hint"></span>
+      <button id="btn-camera" title="The robot's camera">Camera …</button>
       <button id="btn-reset" title="Start a new conversation">New chat</button>
       <button id="btn-settings">Settings</button>
       <button id="btn-panel" title="Status">☰</button>
@@ -154,6 +155,8 @@ function showStatus(s) {
   if (status.error) { banner.style.display = "block"; banner.textContent = status.error; }
   else if (status.needs_setup) { banner.style.display = "block"; banner.textContent = "Add your Claude API key in Settings to start."; }
   else banner.style.display = "none";
+  $("btn-camera").textContent = status.camera == null ? "Camera ?" : status.camera ? "Camera on" : "Camera off";
+  if (status.robot_name) document.querySelector("h1").textContent = status.robot_name;
   const servers = $("servers"); servers.replaceChildren();
   for (const [name, st] of Object.entries(status.servers || {})) {
     const d = el("div", "server", name); d.appendChild(el("small", "", st)); servers.appendChild(d);
@@ -189,6 +192,11 @@ $("send").addEventListener("submit", (e) => {
   $("text").value = "";
 });
 $("btn-reset").addEventListener("click", () => ws && ws.send(JSON.stringify({ type: "reset" })));
+$("btn-camera").addEventListener("click", async () => {
+  const r = await fetch("/api/camera", { method: "PUT", headers: { "X-App-Key": KEY, "Content-Type": "application/json" },
+                                         body: JSON.stringify({ enabled: status.camera === false }) });
+  if (!r.ok) add(el("div", "notice", "The camera switch did not work: " + (await r.json()).error));
+});
 $("btn-panel").addEventListener("click", () => $("panel").classList.toggle("open"));
 
 async function api(method, body) {

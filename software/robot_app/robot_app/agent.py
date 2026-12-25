@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import datetime
 from typing import Any, Protocol
 
 from anthropic import AsyncAnthropic
 from anthropic.lib.tools import ToolError
 
+from .assistant import Assistant
 from .config import AppConfig
 from .mcp_hub import McpHub
 
@@ -41,7 +43,8 @@ class AgentUI(Protocol):
 
 
 class Agent:
-    def __init__(self, cfg: AppConfig, hub: McpHub, ui: AgentUI, client: AsyncAnthropic | None = None):
+    def __init__(self, cfg: AppConfig, hub: McpHub, ui: AgentUI, client: AsyncAnthropic | None = None,
+                 assistant: Assistant | None = None):
         self.cfg = cfg
         self.hub = hub
         self.ui = ui
@@ -50,11 +53,27 @@ class Agent:
         self.messages: list[dict[str, Any]] = []
         self.always_allowed: set[str] = set()
         self.usage = {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0, "cost_usd": 0.0}
-        notes = hub.server_notes()
-        self.system = cfg.system_prompt + ("\n\n" + notes if notes else "")
+        self.assistant = assistant
+        self._photo_ids: set[str] = set()  # tool calls whose result is a photo from the robot's camera
+
+    @property
+    def system(self) -> str:
+        """Built for every request, because the owner can change the profile and memories mid-conversation."""
+        parts = [self.cfg.system_prompt, self.hub.server_notes(), self.assistant.prompt() if self.assistant else ""]
+        return "\n\n".join(p for p in parts if p)
 
     def reset(self) -> None:
         self.messages.clear()
+
+    def forget_photos(self) -> None:
+        """Removes the camera's photos from the conversation (the owner switched the camera off)."""
+        for message in self.messages:
+            if message["role"] != "user" or isinstance(message["content"], str):
+                continue
+            for block in message["content"]:
+                if block.get("tool_use_id") in self._photo_ids:
+                    block["content"] = "[photo removed: the owner switched the camera off]"
+        self._photo_ids.clear()
 
     def _count(self, response) -> None:
         """Running token and cost estimate for this session (cache writes at 125% of input)."""
@@ -71,9 +90,24 @@ class Agent:
             pin, pout, pcache = price
             self.usage["cost_usd"] += (inp * pin + cr * pcache + cw * pin * 1.25 + out * pout) / 1e6
 
-    async def send(self, user_text: str) -> None:
+    async def look_around(self) -> None:
+        """Nobody spoke: the robot looks through its camera and comments only if it's worth it."""
+        start = len(self.messages)
+        await self.send("(Nobody spoke. You are looking around by yourself: take one photo with capture_image. "
+                        "If something is new, funny or worth caring about, say one short sentence with speak. "
+                        "If nobody is there or nothing changed, stay silent.)", from_owner=False)
+        spoke = any(getattr(b, "type", "") == "tool_use" and b.name == "speak"
+                    for m in self.messages[start:] if m["role"] == "assistant" for b in m["content"])
+        if not spoke:
+            del self.messages[start:]  # nothing happened, so it shouldn't cost anything later
+
+    async def send(self, user_text: str, from_owner: bool = True) -> None:
         """Runs one user turn to completion, calling tools as Claude asks."""
         turn_start = len(self.messages)
+        if self.assistant:
+            user_text = f"[{datetime.now():%A %Y-%m-%d %H:%M}] {user_text}"
+            if from_owner:
+                self.assistant.turn += 1
         self.messages.append({"role": "user", "content": user_text})
 
         extra = {}
@@ -147,6 +181,8 @@ class Agent:
             return _error(block.id, f"Tool failed: {e!r}")
 
         self.ui.tool_result(block.name, True, _summary(content))
+        if block.name == "capture_image" and hub_tool.server == "robot-head":
+            self._photo_ids.add(block.id)
         return {"type": "tool_result", "tool_use_id": block.id, "content": content}
 
 

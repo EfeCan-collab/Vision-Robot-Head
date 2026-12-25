@@ -17,6 +17,8 @@ from pathlib import Path
 
 import anyio
 import uvicorn
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -27,6 +29,7 @@ from .head import EXPRESSIONS, GESTURES, Head, load_calibration
 from .ir import IrRemote
 from .link import SerialLink, SimLink
 from .media import DEFAULT_CAMERA_CMD, DEFAULT_PLAY_CMD, DEFAULT_TTS_CMD, Camera, Voice
+from .settings import RobotSettings
 
 log = logging.getLogger("robot_head")
 
@@ -47,6 +50,12 @@ are announced out loud; call `get_time` before setting one if unsure of the time
 """
 
 
+RING_INTRO = {
+    "en": {"timer": "Time's up!", "reminder": "Reminder:", "alarm": "Alarm!"},
+    "tr": {"timer": "Süre doldu!", "reminder": "Hatırlatma:", "alarm": "Alarm!"},
+}
+
+
 async def _run(fn, *args):
     """Runs blocking hardware code in a thread; errors go back to the AI as readable text."""
     try:
@@ -57,8 +66,22 @@ async def _run(fn, *args):
 
 
 def build_server(head: Head, camera: Camera, voice: Voice, clock: AlarmClock,
-                 ir: IrRemote | None = None) -> MCPServer:
+                 ir: IrRemote | None = None, settings: RobotSettings | None = None) -> MCPServer:
     mcp = MCPServer("robot-head", instructions=INSTRUCTIONS, version="0.3.0")
+
+    if settings is not None:
+        # Not an MCP tool on purpose: only the owner's app may switch the camera on.
+        @mcp.custom_route("/settings", methods=["GET", "PUT"])
+        async def robot_settings(request: Request) -> JSONResponse:
+            if request.method == "GET":
+                return JSONResponse(settings.describe())
+            try:
+                return JSONResponse(await anyio.to_thread.run_sync(settings.update, await request.json()))
+            except (ValueError, TypeError, AttributeError) as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+            except Exception as e:  # e.g. the voice download failed
+                log.exception("settings update failed")
+                return JSONResponse({"error": f"could not apply the settings: {e!r}"}, status_code=502)
 
     if ir is not None:
         @mcp.tool()
@@ -195,7 +218,8 @@ def build_server(head: Head, camera: Camera, voice: Voice, clock: AlarmClock,
 
     @mcp.tool()
     async def capture_image() -> Image:
-        """Take a photo with the camera in the robot's forehead (what the robot sees right now)."""
+        """Take a photo with the camera in the robot's forehead (what the robot sees right now).
+        Fails while the owner has the camera switched off."""
         data, fmt = await _run(camera.capture)
         return Image(data=data, format=fmt)
 
@@ -254,6 +278,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--voice", default=os.environ.get("ROBOT_VOICE", "en-us"),
                    help="espeak-ng voice/language, e.g. en-us or tr (Turkish)")
     p.add_argument("--alarms-file", default="alarms.json")
+    p.add_argument("--settings-file", default="robot_settings.json", help="camera switch, voice and wake words")
     p.add_argument("--ir", action="store_true", help="enable the IR universal remote (needs the IR LED/receiver)")
     p.add_argument("--piper-model", default=os.environ.get("ROBOT_PIPER_MODEL"),
                    help="path to a Piper .onnx voice for a natural voice (pip install piper-tts)")
@@ -291,7 +316,7 @@ def main(argv: list[str] | None = None) -> None:
         log.info("ringing %s: %s", alarm.kind, alarm.label)
         head.expression("surprised", 0.8)
         head.gesture("double_blink")
-        intro = {"timer": "Time's up!", "reminder": "Reminder:", "alarm": "Alarm!"}[alarm.kind]
+        intro = RING_INTRO["tr" if args.voice.startswith("tr") else "en"][alarm.kind]
         for _ in range(1 if alarm.kind == "reminder" else 2):
             voice.speak(f"{intro} {alarm.label}", "excited")
         head.expression("neutral")
@@ -308,10 +333,12 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(f"--listen needs the brain's app key at {key_file}; start the brain once first")
         listener = Listener(voice, head, args.vosk_model, args.brain_url, key_file.read_text().strip(),
                             args.wake_word.split(","), args.mic_cmd)
-        listener.start()
 
     ir = IrRemote(link) if args.ir else None
-    app = build_server(head, camera, voice, clock, ir).streamable_http_app(host=args.host)
+    settings = RobotSettings(args.settings_file, camera, voice, listener)
+    if listener:
+        listener.start()
+    app = build_server(head, camera, voice, clock, ir, settings).streamable_http_app(host=args.host)
     if not args.no_auth:
         token = args.token
         if not token:
