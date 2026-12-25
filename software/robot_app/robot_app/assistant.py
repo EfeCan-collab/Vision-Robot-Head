@@ -94,6 +94,24 @@ class Assistant:
         self.robot_voice = next((v["name"] for v in state["voices"] if v["current"]), "")
         return state
 
+    async def robot_health(self, action: str | None = None) -> dict:
+        """State of the robot's parts for the maintenance page; `action` runs a test or a switch first."""
+        if self.robot is None or not self.robot.url:
+            raise RobotUnreachable("no robot is connected")
+        url = self.robot.url.rsplit("/", 1)[0] + "/health"
+        try:
+            async with httpx2.AsyncClient(headers=self.robot.headers, timeout=30 if action else 8) as http:
+                r = await (http.post(url, json={"action": action}) if action else http.get(url))
+        except httpx2.HTTPError as e:
+            raise RobotUnreachable(f"can't reach the robot: {e!r}") from e
+        if r.status_code == 400:
+            raise ValueError(r.json()["error"])
+        if r.status_code == 404:
+            raise RobotUnreachable("the robot software is too old for this page; update it")
+        if r.status_code != 200:
+            raise RobotUnreachable(f"the robot answered {r.status_code}: {r.text[:200]}")
+        return r.json()
+
     def _wake_words(self, profile: dict) -> list[str]:
         return [profile["name"], *profile["wake_words"]]
 
@@ -155,7 +173,7 @@ class Assistant:
 
     def pending_list(self) -> list[dict]:
         self._expire()
-        return [{k: p[k] for k in ("id", "kind", "summary")} for p in self.pending.values()]
+        return [{k: p[k] for k in ("id", "kind", "summary", "payload")} for p in self.pending.values()]
 
     async def answer(self, pending_id: str, approve: bool, from_app: bool = False) -> str:
         self._expire()

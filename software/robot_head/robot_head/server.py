@@ -24,6 +24,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from datetime import datetime
 
+from . import health
 from .alarms import AlarmClock
 from .head import EXPRESSIONS, GESTURES, Head, load_calibration
 from .ir import IrRemote
@@ -82,6 +83,20 @@ def build_server(head: Head, camera: Camera, voice: Voice, clock: AlarmClock,
             except Exception as e:  # e.g. the voice download failed
                 log.exception("settings update failed")
                 return JSONResponse({"error": f"could not apply the settings: {e!r}"}, status_code=502)
+
+        @mcp.custom_route("/health", methods=["GET", "POST"])
+        async def robot_health(request: Request) -> JSONResponse:
+            """GET: the state of the parts. POST {"action": ...}: a test or a switch, then the new state."""
+            try:
+                if request.method == "POST":
+                    await anyio.to_thread.run_sync(health.run, head, (await request.json())["action"])
+                return JSONResponse(await anyio.to_thread.run_sync(
+                    health.read, head, camera, voice, settings.listener))
+            except (ValueError, TypeError, KeyError) as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+            except Exception as e:  # e.g. the servo controller doesn't answer
+                log.exception("maintenance action failed")
+                return JSONResponse({"error": str(e) or repr(e)}, status_code=502)
 
     if ir is not None:
         @mcp.tool()

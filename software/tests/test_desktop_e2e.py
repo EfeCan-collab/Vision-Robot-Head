@@ -187,6 +187,20 @@ async def main() -> None:
             assert (tmp / "note.txt").read_text() == "from the app"
             print("laptop tool ran after approval in the app window")
 
+            # 4a. the window shows the phone app's page; its calls go through the app to the robot
+            page = (await c.get(base + "/", params={"k": key})).text
+            assert "<script>start();</script>" not in page and 'id="v-health"' in page and 'id="preset-list"' in page
+            assert (await c.get(base + "/assets/head.webp")).headers["content-type"] == "image/webp"
+            assert (await c.get(base + "/assets/desktop.html")).status_code == 404
+            assert (await c.get(base + "/robot/api/notes")).status_code == 403  # needs the window's key
+            assert (await c.post(base + "/robot/api/notes", headers=H, json={"text": "M3 screws"})).status_code == 200
+            assert [n["text"] for n in (await c.get(base + "/robot/api/notes", headers=H)).json()] == ["M3 screws"]
+            assert (await c.get(base + "/robot/api/calendar?from=2030-01-07&days=7", headers=H)).json()["events"] == []
+            assert (await c.get(base + "/robot/api/health", headers=H)).json()["simulated"] is True
+            for path in ("account/status", "pair/start", "notes/..%2Faccount/status"):
+                assert (await c.get(base + "/robot/api/" + path, headers=H)).status_code == 404, path
+            print("desktop window reaches the robot's notes, calendar and maintenance")
+
             # 4b. the phone app: page loads without a key, pairs with the spoken code
             page = await c.get(BRAIN + "/")
             assert page.status_code == 200 and "manifest.webmanifest" in page.text

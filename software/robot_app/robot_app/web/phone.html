@@ -7,416 +7,906 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Robot">
-<meta name="theme-color" content="#2f6fde">
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/icon-180.png">
-<link rel="icon" href="/icon-192.png">
+<meta name="theme-color" content="#1f3a93">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
 <title>Robot</title>
 <style>
+  @font-face { font-family: Onest; src: url(assets/onest-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: Onest; src: url(assets/onest-latin-ext.woff2) format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+100-2AF, U+1E00-1EFF; }
+  /* The colours come from the robot's CAD model: shell, eyes, jaw, neck and steel. */
   :root {
-    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e4e2dc;
-    --accent: #2f6fde; --accent-ink: #ffffff; --robot: #eef3fc; --ok: #1f8a4c; --bad: #c4372f; --warn: #fff6df;
-    --top: env(safe-area-inset-top); --bottom: env(safe-area-inset-bottom);
+    color-scheme: light dark;
+    --bg: #ffffff; --ink: #17212b; --muted: #55626f; --line: #dfe3e6; --shell: #eceae5; --soft: #f3f5f6;
+    --blue: #1f5fd6; --link: #1f5fd6; --navy: #1f3a93; --steel: #c9dbe6; --ask: #ffd9b3; --ask-ink: #17212b; --orange: #f58220; --bad: #b3261e;
+    --top: env(safe-area-inset-top, 0px); --bottom: env(safe-area-inset-bottom, 0px);
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #151517; --panel: #1f1f22; --ink: #ececef; --muted: #9a9aa2; --line: #303035;
-            --accent: #5b8ff0; --robot: #1f2a3d; --warn: #3a3220; }
+    :root { --bg: #12181e; --ink: #edf1f4; --muted: #a5b1bb; --line: #2c363f; --shell: #242d35; --soft: #1b232a;
+            --link: #8fb4ff; --steel: #33454f; --ask: #57371a; --ask-ink: #ffeede; --bad: #ff9d94; }
   }
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  * { box-sizing: border-box; min-width: 0; -webkit-tap-highlight-color: transparent; }
   [hidden] { display: none !important; }
   html, body { height: 100%; }
-  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink);
-         display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
-  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 10px; padding: 9px 16px; cursor: pointer; }
-  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  body { margin: 0 auto; max-width: 640px; height: 100dvh; display: flex; flex-direction: column; overflow: hidden;
+         font: 16px/1.45 Onest, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  h1, h2, h3, p { margin: 0; }
+  h1 { font-size: 28px; line-height: 1.12; font-weight: 600; letter-spacing: -.02em; }
+  h2 { font-size: 18px; font-weight: 600; }
+  svg { width: 22px; height: 22px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  :focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+  button { font: 600 16px/1.2 Onest, system-ui, sans-serif; min-height: 46px; border: 0; border-radius: 14px; padding: 0 16px; background: var(--shell); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--blue); color: #fff; }
+  button.white { background: var(--bg); }
+  button.plain { background: none; color: var(--link); }
   button.danger { color: var(--bad); }
   button:disabled { opacity: .5; }
-  input, select { font: inherit; font-size: 16px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%; }
-  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-  .hint { font-size: 14px; color: var(--muted); margin: 0; }
-  .err { color: var(--bad); font-size: 14px; min-height: 1em; margin: 0; }
-  header { display: flex; align-items: center; gap: 10px; padding: calc(var(--top) + 10px) 14px 10px; border-bottom: 1px solid var(--line); background: var(--panel); }
-  header .who { flex: 1; min-width: 0; }
-  header strong { font-size: 17px; display: block; }
-  header .sub { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
-  .dot.on { background: var(--ok); }
-  .icon-btn { border: none; background: none; font-size: 22px; padding: 6px 10px; }
-  #log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; -webkit-overflow-scrolling: touch; }
-  .msg { max-width: 85%; padding: 9px 13px; border-radius: 16px; white-space: pre-wrap; word-wrap: break-word; }
-  .user { align-self: flex-end; background: var(--accent); color: var(--accent-ink); border-bottom-right-radius: 4px; }
-  .robot { align-self: flex-start; background: var(--robot); border-bottom-left-radius: 4px; }
-  .tool { align-self: flex-start; font-size: 12.5px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tool.bad { color: var(--bad); }
-  .shot { align-self: flex-start; max-width: min(85%, 420px); border-radius: 12px; border: 1px solid var(--line); cursor: zoom-in; }
-  .shot.big { max-width: 100%; cursor: zoom-out; }
-  .notice { align-self: center; font-size: 13px; color: var(--muted); text-align: center; }
-  .busy { align-self: flex-start; color: var(--muted); font-size: 14px; }
-  .busy::after { content: "…"; animation: dots 1.2s infinite; }
-  @keyframes dots { 0% { opacity: .2 } 50% { opacity: 1 } 100% { opacity: .2 } }
-  form.send { display: flex; gap: 8px; padding: 10px 12px calc(var(--bottom) + 10px); border-top: 1px solid var(--line); background: var(--panel); }
-  form.send input { border-radius: 20px; }
-  form.send button { border-radius: 20px; }
-  /* approvals */
-  #approvals { display: grid; gap: 8px; padding: 0 12px; }
-  #approvals:not(:empty) { padding: 10px 12px; border-top: 1px solid var(--line); background: var(--bg); max-height: 55vh; overflow: auto; }
-  .approve { background: var(--warn); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
-  .approve pre { margin: 6px 0; font-size: 12px; white-space: pre-wrap; max-height: 120px; overflow: auto; }
-  .approve .row button { flex: 1; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  /* sheets */
-  .screen { position: fixed; inset: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: calc(var(--top) + 16px) 16px calc(var(--bottom) + 16px); z-index: 10; overflow: auto; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 12px; width: min(460px, 100%); }
-  .card h2 { font-size: 17px; margin: 0; }
-  .code { font-size: 30px; letter-spacing: .45em; text-align: center; }
-  #menu { align-items: flex-start; }
-  #menu .card { margin-top: 0; }
-  .kv { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 6px 0; border-top: 1px solid var(--line); }
-  .kv:first-of-type { border-top: none; }
-  .kv span:last-child { color: var(--muted); text-align: right; }
-  .tabs { display: flex; gap: 4px; background: var(--bg); padding: 4px; border-radius: 12px; }
-  .tabs button { flex: 1; border: none; background: none; color: var(--muted); }
-  .tabs button.active { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
-  .install { font-size: 14px; background: var(--robot); border-radius: 10px; padding: 10px 12px; }
+  .round { width: 46px; height: 46px; padding: 0; border-radius: 23px; display: grid; place-items: center; flex: none; }
+  input, select, textarea { font: 400 16px/1.4 Onest, system-ui, sans-serif; color: var(--ink); background: var(--bg); border: 1px solid #83909a; border-radius: 14px; padding: 11px 14px; width: 100%; }
+  input[type=range] { padding: 0; border: 0; accent-color: var(--blue); height: 32px; }
+  label { display: grid; gap: 6px; font-weight: 500; font-size: 15px; }
+  .hint { font-size: 14px; color: var(--muted); }
+  .err { color: var(--bad); font-size: 14px; min-height: 1.4em; }
+  .row { display: flex; gap: 10px; align-items: center; }
+  .row > button { flex: 1; }
+  .stack { display: grid; gap: 12px; }
+  .grow { flex: 1; }
+
+  .view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 16px; display: flex; flex-direction: column; gap: 18px; }
+  .scroll > * { flex: none; }
+  .title { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: calc(var(--top) + 18px) 20px 10px; }
+  .title .row > button { flex: none; white-space: nowrap; }
+  nav { flex: none; display: flex; border-top: 1px solid var(--line); padding: 4px 6px calc(var(--bottom) + 6px); }
+  nav button { position: relative; flex: 1; min-height: 56px; padding: 0; background: none; color: var(--muted); font-size: 13px; font-weight: 500; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+  nav button[aria-current=page] { color: var(--link); font-weight: 600; }
+  nav button.dot::after { content: ""; position: absolute; top: 6px; left: calc(50% + 9px); width: 9px; height: 9px; border-radius: 50%; background: var(--orange); }
+
+  .cam { min-height: 44px; border-radius: 22px; padding: 0 14px; font-size: 14px; display: flex; align-items: center; gap: 8px; background: #eceae5; color: #17212b; white-space: nowrap; }
+  .cam svg { width: 20px; height: 20px; }
+  .cam.on { background: var(--orange); }
+  .cam.on .slash, .cam.unknown .slash { display: none; }
+
+  /* home */
+  .hero { flex: none; position: relative; height: calc(326px + var(--top)); background: var(--navy); color: #fff; overflow: hidden; }
+  .hero img { position: absolute; right: -62px; top: calc(20px + var(--top)); width: 272px; }
+  .hero .say { position: absolute; left: 20px; top: calc(26px + var(--top)); width: 200px; }
+  .hero h1 { font-size: 34px; margin: 10px 0 12px; max-width: 176px; overflow-wrap: break-word; }
+  .hero p { font-size: 15px; }
+  .hero form { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; gap: 6px; padding: 6px 6px 6px 20px; border-radius: 29px; background: #fff; }
+  .hero input { border: 0; background: none; padding: 0; color: #17212b; }
+  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .tiles button { min-height: 104px; padding: 14px; border-radius: 18px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; }
+  .tiles svg { width: 26px; height: 26px; color: var(--link); }
+  .tiles span span { display: block; font-weight: 400; font-size: 14px; color: var(--muted); margin-top: 3px; }
+  .go { display: flex; width: 100%; align-items: center; gap: 12px; padding: 14px; border-radius: 18px; text-align: left; font-weight: 400; line-height: 1.4; }
+  .go b { display: block; font-weight: 600; }
+  .go .last { display: block; font-size: 14px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* questions from the robot */
+  .cards:empty { display: none; }
+  .cards { display: grid; gap: 10px; }
+  .ask { background: var(--ask); color: var(--ask-ink); border-radius: 20px; padding: 16px; display: grid; gap: 12px; }
+  .ask b { font-weight: 600; font-size: 17px; }
+  .ask p { font-size: 15px; }
+  .ask pre, .step pre { margin: 6px 0 0; font: 12.5px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+  .ask .row { flex-wrap: wrap; }
+  .ask button { padding: 0 10px; }
+  .ask button:not(.primary) { background: var(--bg); color: var(--ink); }
+  summary { cursor: pointer; font-size: 14px; }
+
+  /* chat */
+  .bar { flex: none; display: flex; align-items: center; gap: 4px; padding: calc(var(--top) + 12px) 10px 10px 6px; border-bottom: 1px solid var(--line); }
+  .bar .round { background: none; }
+  .bar .sub { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #log { gap: 10px; }
+  .msg { max-width: 84%; padding: 11px 15px; border-radius: 20px; white-space: pre-wrap; overflow-wrap: break-word; }
+  .user { align-self: flex-end; background: var(--blue); color: #fff; border-bottom-right-radius: 6px; }
+  .robot { align-self: stretch; max-width: 100%; padding: 2px 0; }
+  .step { font-size: 15px; background: var(--soft); border-radius: 14px; padding: 10px 14px; }
+  .step summary { list-style: none; display: flex; gap: 10px; align-items: center; font-size: 15px; }
+  .step summary::-webkit-details-marker { display: none; }
+  .step svg { width: 18px; height: 18px; color: var(--link); }
+  .step .where { color: var(--muted); font-size: 13px; margin-left: auto; white-space: nowrap; }
+  .step.run svg { animation: pulse 1.2s infinite; }
+  .step.bad svg { color: var(--bad); }
+  .shot { align-self: stretch; width: 100%; border-radius: 20px; background: var(--steel); }
+  .notice, .busy { font-size: 14px; color: var(--muted); }
+  .notice { align-self: center; text-align: center; }
+  .busy { animation: pulse 1.2s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+  #approvals:not(:empty) { flex: none; padding: 0 12px 4px; max-height: 55vh; overflow: auto; }
+  #send { flex: none; display: flex; gap: 8px; padding: 10px 12px; }
+  #send input { border-radius: 23px; }
+
+  /* home control */
+  .tv { background: var(--navy); color: #fff; border-radius: 22px; padding: 18px; display: grid; gap: 14px; }
+  .tv h2 { font-size: 22px; }
+  .tv .keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .tv button { background: #3552ad; color: #fff; padding: 0 4px; display: grid; place-items: center; }
+  .tv button.white { background: #fff; color: #17212b; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chips button { min-height: 44px; border-radius: 22px; font-weight: 500; font-size: 15px; }
+  .chips button[aria-pressed=true] { background: var(--blue); color: #fff; }
+
+  /* notes and calendar */
+  .week { background: var(--soft); border-radius: 20px; padding: 12px 10px; }
+  .week .head { display: flex; align-items: center; gap: 4px; padding: 0 4px 6px; }
+  .week .head .round { background: none; height: 44px; }
+  .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+  .days button { position: relative; background: none; padding: 8px 0 14px; border-radius: 14px; font-size: 13px; font-weight: 400; }
+  .days b { display: block; font-size: 18px; font-weight: 600; margin-top: 5px; }
+  .days button[aria-pressed=true] { background: var(--blue); color: #fff; }
+  .days button.has::after { content: ""; position: absolute; left: calc(50% - 3px); bottom: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--orange); }
+  .item { display: flex; gap: 12px; align-items: center; padding: 10px 4px; border-top: 1px solid var(--line); }
+  .item .when { color: var(--link); font-weight: 600; white-space: nowrap; }
+  .item p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 15px; }
+  .item .round { background: none; color: var(--muted); }
+
+  /* maintenance */
+  .model { flex: none; position: relative; height: 372px; background: var(--steel); overflow: hidden; }
+  .model > div { position: absolute; left: calc(50% - 180px); width: 360px; height: 372px; }
+  .model img { position: absolute; left: 112px; top: 11px; width: 135px; height: 350px; }
+  .model svg { position: absolute; inset: 0; width: 360px; height: 372px; stroke-width: 1.5; }
+  .model button { position: absolute; width: 94px; min-height: 44px; border-radius: 14px; font-size: 14px; padding: 0 4px; background: var(--bg); }
+  .model button.warn { background: var(--orange); color: #17212b; }
+  .model button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
+  .kv { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 15px; }
+  .kv span:first-child { color: var(--muted); }
+  .kv span:last-child { font-weight: 500; text-align: right; overflow-wrap: anywhere; }
+  code { display: block; padding: 10px 12px; border-radius: 12px; background: var(--soft); font: 13px/1.5 ui-monospace, Menlo, monospace; overflow-wrap: anywhere; }
+
+  /* settings */
+  .face { flex: none; position: relative; min-height: calc(170px + var(--top)); background: var(--steel); overflow: hidden; padding: calc(26px + var(--top)) 180px 20px 20px; }
+  .face img { position: absolute; right: 6px; top: calc(14px + var(--top)); width: 170px; }
+  .face h1 { font-size: 32px; overflow-wrap: anywhere; }
+  .face p { margin-top: 8px; font-size: 15px; }
+  .panel { background: var(--shell); border-radius: 18px; padding: 14px; }
+  section { display: grid; gap: 12px; }
+
+  /* sign in, dialogs, toast */
+  #pair { position: fixed; inset: 0; z-index: 10; background: var(--bg); overflow: auto; }
+  #pair .pic { height: 250px; background: var(--steel); overflow: hidden; display: flex; justify-content: center; }
+  #pair .pic img { width: 250px; height: 320px; margin-top: 20px; }
+  #pair .stack { max-width: 460px; margin: 0 auto; padding: 22px 20px calc(var(--bottom) + 24px); gap: 14px; }
+  .code { font-size: 28px; letter-spacing: .45em; text-align: center; }
+  dialog { border: 0; border-radius: 22px; padding: 20px; width: min(420px, calc(100vw - 32px)); background: var(--bg); color: var(--ink); }
+  dialog::backdrop { background: rgb(10 16 22 / .55); }
+  #toast { position: fixed; z-index: 20; left: 16px; right: 16px; top: calc(var(--top) + 12px); margin: auto; max-width: 480px; padding: 12px 16px; border-radius: 14px; background: var(--ink); color: var(--bg); font-size: 15px; }
 </style>
 </head>
 <body>
+<svg hidden>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H10l-5 4v-4H4z"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></symbol>
+  <symbol id="i-notes" viewBox="0 0 24 24"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h3"/></symbol>
+  <symbol id="i-health" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-run" viewBox="0 0 24 24"><path d="M12 5v7l4 3M12 3a9 9 0 100 18 9 9 0 000-18z"/></symbol>
+  <symbol id="i-cube" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/></symbol>
+  <symbol id="i-print" viewBox="0 0 24 24"><path d="M4 4h16v16H4zM8 4v5h8V4M12 9v3M8 17h8"/></symbol>
+  <symbol id="i-mail" viewBox="0 0 24 24"><path d="M3 6h18v12H3zM3 7l9 6 9-6"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM17 9l4 6M21 9l-4 6"/></symbol>
+</svg>
 
-<header>
-  <span class="dot" id="dot"></span>
-  <div class="who">
-    <strong id="robot-name">Robot</strong>
-    <div class="sub" id="sub"></div>
+<main class="view" id="v-home">
+  <div class="hero">
+    <img src="assets/head.webp" alt="">
+    <div class="say"><p class="pc-sub"></p><h1 id="hello"></h1><button class="cam"></button></div>
+    <form id="home-send"><input id="home-text" autocomplete="off" enterkeyhint="send" data-ph="ask_me" data-al="ask_me"><button class="primary round" data-al="send"><svg><use href="#i-send"/></svg></button></form>
   </div>
-  <button class="icon-btn" id="btn-menu" aria-label="Menu">⋯</button>
-</header>
-<div id="log" aria-live="polite"></div>
-<div id="approvals"></div>
-<form class="send" id="send">
-  <input id="text" autocomplete="off" enterkeyhint="send">
-  <button class="primary" id="send-btn"></button>
-</form>
+  <div class="scroll">
+    <div class="cards all-cards" id="home-cards"></div>
+    <button class="go" id="need-key" hidden><span class="grow"><b data-t="need_key"></b><span class="last" data-t="need_key_sub"></span></span><svg><use href="#i-next"/></svg></button>
+    <button class="go" id="resume" hidden><span class="grow"><b data-t="resume"></b><span class="last" id="last"></span></span><svg><use href="#i-next"/></svg></button>
+    <h2 data-t="on_pc_title"></h2>
+    <div class="tiles" id="tiles"></div>
+    <p class="hint" id="no-pc" data-t="no_computer" hidden></p>
+  </div>
+</main>
 
-<!-- sign up / log in -->
-<div class="screen" id="pair" hidden>
-  <div class="card">
-    <div class="tabs"><button id="tab-login" data-t="login"></button><button id="tab-signup" data-t="signup"></button></div>
-    <p class="hint" id="auth-hint"></p>
+<main class="view" id="v-chat" hidden>
+  <header class="bar">
+    <button class="round" id="chat-back" data-al="to_home"><svg><use href="#i-back"/></svg></button>
+    <div class="grow"><h2 class="robot-name">Vision</h2><div class="sub pc-sub"></div></div>
+    <button class="cam"></button>
+    <button class="round" id="chat-new" data-al="new_chat"><svg><use href="#i-plus"/></svg></button>
+  </header>
+  <div class="scroll" id="log" aria-live="polite"></div>
+  <div class="cards all-cards" id="approvals"></div>
+  <form id="send"><input id="text" autocomplete="off" enterkeyhint="send" data-ph="ask_me" data-al="ask_me"><button class="primary round" data-al="send"><svg><use href="#i-send"/></svg></button></form>
+</main>
+
+<main class="view" id="v-ev" hidden>
+  <div class="title"><h1 data-t="nav_ev"></h1></div>
+  <div class="scroll">
+    <div class="stack" id="tvs"></div>
+    <section><h2 data-t="you_can_say"></h2><div class="chips" id="phrases"></div></section>
+  </div>
+</main>
+
+<main class="view" id="v-notes" hidden>
+  <div class="title"><h1 data-t="nav_notes"></h1><div class="row"><button id="add-event" data-t="plus_event"></button><button class="primary" id="add-note" data-t="plus_note"></button></div></div>
+  <div class="scroll">
+    <div class="cards" id="note-cards"></div>
+    <div class="week"><div class="head"><h2 class="grow" id="month"></h2><button class="round" id="week-prev" data-al="prev_week"><svg><use href="#i-back"/></svg></button><button class="round" id="week-next" data-al="next_week"><svg><use href="#i-next"/></svg></button></div><div class="days" id="days"></div><div id="events"></div></div>
+    <div id="notes"></div>
+  </div>
+</main>
+
+<main class="view" id="v-health" hidden>
+  <div class="scroll" style="padding: 0; gap: 0">
+    <div class="title" style="display: block"><h1 id="h-title"></h1><p class="hint" id="h-sub"></p></div>
+    <div class="model"><div id="model"><img src="assets/robot.webp" alt=""></div></div>
+    <div class="stack" style="padding: 16px 20px 24px" id="part"></div>
+  </div>
+</main>
+
+<main class="view" id="v-settings" hidden>
+  <div class="scroll" style="padding: 0">
+    <div class="face"><h1 class="robot-name">Vision</h1><p id="face-say"></p><img src="assets/head.webp" alt=""></div>
+    <div class="stack" style="padding: 0 20px 28px; gap: 24px">
+      <section class="panel"><div class="row"><div class="grow"><h2 data-t="camera"></h2><p class="hint" id="cam-text"></p></div><button class="cam" style="flex: none"></button></div>
+        <label><span data-t="look_around"></span><select id="s-look"></select></label></section>
+      <section><label><span data-t="robot_name"></span><input id="s-name" maxlength="60" autocomplete="off"></label>
+        <label><span data-t="your_name"></span><input id="s-owner" maxlength="60" autocomplete="off"></label></section>
+      <section><h2 data-t="voice"></h2><div class="chips" id="s-tone"></div>
+        <label id="s-voice-row" hidden><span data-t="voice_kind"></span><select id="s-voice"></select></label>
+        <label><span data-t="volume"></span><input type="range" id="s-volume" min="0.1" max="1.5" step="0.1"></label></section>
+      <section><h2 data-t="character"></h2><div class="chips" id="s-character"></div>
+        <label><span data-t="character_text"></span><textarea id="s-character-text" rows="2" maxlength="1000"></textarea></label></section>
+      <section><h2 data-t="computers"></h2><div id="computers"></div></section>
+      <section><h2>Claude</h2>
+        <label><span data-t="api_key"></span><input id="s-key" type="password" autocomplete="off"></label>
+        <button id="s-key-save" data-t="save_key"></button><p class="hint" data-t="key_hint"></p>
+        <label><span data-t="model"></span><select id="m-model"></select></label><p class="hint" data-t="model_hint"></p>
+        <div class="kv"><span data-t="cost"></span><span id="m-cost">$0.000</span></div></section>
+      <section><h2 data-t="memories"></h2><div id="memories"></div></section>
+      <section><label><span data-t="language"></span><select id="m-lang"><option value="tr">Türkçe</option><option value="en">English</option></select></label>
+        <div class="kv" id="m-account-row" hidden><span data-t="account"></span><span id="m-account"></span></div>
+        <button id="m-password" data-t="change_password" hidden></button><button class="danger" id="m-forget"></button>
+        <p class="hint install"></p></section>
+    </div>
+  </div>
+</main>
+
+<nav id="nav"></nav>
+
+<div id="pair" hidden>
+  <div class="pic"><img src="assets/head.webp" alt=""></div>
+  <div class="stack">
+    <div><h1 id="auth-title"></h1><p class="hint" id="auth-hint" style="margin-top: 8px"></p></div>
     <label><span data-t="username"></span><input id="a-user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
     <label><span data-t="password"></span><input id="a-pass" type="password" autocomplete="current-password"></label>
-    <div id="login-box" style="display:grid; gap:12px">
-      <button class="primary" id="a-login" data-t="login"></button>
+    <button class="primary" id="a-login" data-t="login"></button>
+    <button class="primary" id="pair-start" data-t="pair_start"></button>
+    <div class="stack" id="pair-step2" style="padding: 0" hidden>
+      <label><span data-t="pair_listen"></span><input id="pair-code" class="code" inputmode="numeric" maxlength="4" autocomplete="one-time-code"></label>
+      <div class="row"><button id="pair-again" data-t="again"></button><button class="primary" id="pair-finish" data-t="create"></button></div>
     </div>
-    <div id="signup-box" style="display:grid; gap:12px" hidden>
-      <div id="pair-step1" style="display:grid; gap:12px">
-        <button class="primary" id="pair-start" data-t="pair_start"></button>
-      </div>
-      <div id="pair-step2" style="display:grid; gap:12px" hidden>
-        <p class="hint" data-t="pair_listen"></p>
-        <input id="pair-code" class="code" inputmode="numeric" maxlength="4" autocomplete="one-time-code">
-        <div class="row"><button class="primary" id="pair-finish" data-t="create"></button><button id="pair-again" data-t="again"></button></div>
-      </div>
-    </div>
-    <p class="err" id="pair-err"></p>
-    <div class="install" id="install-tip" hidden></div>
+    <p class="err" id="pair-err" role="alert"></p>
+    <button class="plain" id="auth-switch"></button>
+    <p class="hint install"></p>
   </div>
 </div>
 
-<!-- menu -->
-<div class="screen" id="menu" hidden>
-  <div class="card">
-    <div class="row" style="justify-content: space-between"><h2 data-t="menu"></h2><button id="menu-close" data-t="close"></button></div>
-    <div id="computers"></div>
-    <label><span data-t="model"></span><select id="m-model"></select></label>
-    <p class="hint" data-t="model_hint"></p>
-    <div class="kv"><span data-t="cost"></span><span id="m-cost">$0.000</span></div>
-    <div class="row"><button id="m-new" data-t="new_chat"></button></div>
-    <label><span data-t="language"></span><select id="m-lang"><option value="tr">Türkçe</option><option value="en">English</option></select></label>
-    <div class="install" id="install-tip2" hidden></div>
-    <div class="kv" id="m-account-row" hidden><span data-t="account"></span><span id="m-account"></span></div>
-    <div class="row"><button id="m-password" data-t="change_password" hidden></button><button class="danger" id="m-forget" data-t="forget"></button></div>
-  </div>
-</div>
+<dialog id="dlg"><form method="dialog" class="stack"><h2 id="dlg-title"></h2><p id="dlg-text"></p><div class="stack" id="dlg-fields"></div><div class="row"><button value="" formnovalidate data-t="cancel"></button><button class="primary" value="ok" id="dlg-ok"></button></div></form></dialog>
+<div id="toast" role="status" hidden></div>
 
 <script>
 const T = {
   tr: {
-    send: "Gönder", placeholder: "Robota yaz…", pair_title: "Robotla eşleştir",
-    pair_hint: "Telefonun robotla aynı Wi-Fi'da (veya Tailscale'de) olmalı.",
-    pair_start: "Kod iste", pair_listen: "Robot 4 haneli bir kodu sesli söylüyor. Buraya yaz:",
-    pair: "Eşleştir", again: "Yeni kod", menu: "Menü", close: "Kapat", model: "Model",
-    model_hint: "Haiku en ucuzu. SolidWorks gibi uzun işler için Sonnet daha iyi sonuç verir.",
-    cost: "Bu oturumun tahmini maliyeti", new_chat: "Yeni sohbet", language: "Dil", forget: "Eşleştirmeyi kaldır",
-    computers: "Bilgisayarlar", no_computer: "Bağlı bilgisayar yok. Evdeki bilgisayarda Robot Head uygulaması açık olmalı.",
-    tools: "araç", online: "çevrimiçi", offline: "bağlantı yok", working: "çalışıyor", thinking: "Düşünüyor",
-    pc_on: (n) => `💻 ${n} bağlı`, pc_off: "💻 bilgisayar bağlı değil",
-    wants: (s, n) => `${s} şunu çalıştırmak istiyor: ${n}`, on_pc: (c) => ` (${c} üzerinde)`,
-    allow: "İzin ver", always: "Hep izin ver", deny: "Reddet",
-    wrong: "Kod yanlış.", rejected: "Robot bu telefonu artık tanımıyor. Tekrar eşleştir.",
-    setup: "Robotun Claude API anahtarı yok. Bilgisayardaki Robot Head uygulamasından ekle.",
-    install_ios: "Uygulama gibi kullanmak için: Safari'de Paylaş ⬆️ → \"Ana Ekrana Ekle\".",
-    install_android: "Uygulama gibi kullanmak için: Chrome menüsü ⋮ → \"Ana ekrana ekle\".",
-    confirm_forget: "Bu telefonun eşleştirmesi kaldırılsın mı?", saved: "Kaydedildi",
-    login: "Giriş yap", signup: "Kayıt ol", username: "Kullanıcı adı", password: "Şifre (en az 8 karakter)",
-    create: "Hesabı oluştur", account: "Hesap", logout: "Çıkış yap", change_password: "Şifre değiştir",
-    owner: "sahip", member: "üye", login_hint: "Robotta hesabın varsa giriş yap. Evden uzaktaysan Tailscale açık olmalı.",
-    signup_hint: "Kayıt için robotun yanında olmalısın: robot sesli bir kod söyleyecek.",
-    first_hint: "Bu robotta henüz hesap yok. İlk hesap robotun sahibi olur. Robotun yanında olmalısın: sesli bir kod söyleyecek.",
+    nav_chat: "Sohbet", nav_ev: "Ev", nav_notes: "Notlar", nav_health: "Bakım", nav_settings: "Ayarlar",
+    hello: (n) => n ? `Merhaba ${n}, ne yapalım?` : "Merhaba, ne yapalım?", ask_me: "Ne yapayım?", send: "Gönder",
+    resume: "Sohbete devam et", new_chat: "Yeni sohbet", to_home: "Ana ekrana dön", on_pc_title: "Bilgisayarında yaptır",
+    confirm_new: "Yeni sohbet başlatılsın mı?", confirm_new_text: "Şimdiki konuşma silinir. Notların ve takvimin kalır.",
+    tiles: [["cube", "Çizim yap", "SolidWorks", "SolidWorks'te şunu çiz: "], ["print", "Baskı gönder", "3D yazıcı", "3D yazıcıya şu dosyayı gönder: "],
+            ["mail", "Dosya yolla", "Outlook", "Outlook'tan şu dosyayı yolla: "], ["code", "Kod yazdır", "Claude Code", "Claude Code'a şunu yazdır: "]],
+    need_key: "Claude anahtarını ekle", need_key_sub: "Robotun konuşabilmesi için gerekli",
+    no_computer: "Bağlı bilgisayar yok. Evdeki bilgisayarda Robot Head uygulaması açık olmalı.",
+    pc_on: (n) => `${n} bağlı`, pc_off: "Bilgisayar bağlı değil", offline: "Bağlantı yok", thinking: "Düşünüyor…", failed: "Olmadı",
+    cam_on: "Kamera açık", cam_off: "Kamera kapalı", cam_unknown: "Kamera bilinmiyor",
+    cam_on_text: "Robot kamerasıyla görebiliyor.", cam_off_text: "Robot şu an göremiyor.", cam_unknown_text: "Robota ulaşılamıyor, kameranın durumu bilinmiyor.",
+    cam_fail: "Robota ulaşılamadı. Kameranın durumu değişmedi.",
+    wants: (n) => `${n} için izin ver`, on_pc: (c) => `${c} bilgisayarında çalışacak.`, on_server: (s) => `${s} üzerinde çalışacak.`, details: "Ayrıntılar",
+    allow: "İzin ver", always: "Hep izin ver", deny: "Reddet", yes: "Evet", no: "Hayır", declined: "Reddedildi",
+    p_calendar_add: "Takvime ekleyeyim mi?", p_calendar_delete: "Takvimden sileyim mi?", p_camera_on: "Kamerayı açayım mı?",
+    p_camera_comments: "Ara sıra etrafa bakayım mı?", every: (m) => `${m} dakikada bir`,
+    tv_none: "Televizyon bağlı değil", tv_none_text: "Televizyonun açık ve robotla aynı Wi-Fi'da olsun. Robot onu bulup bağlanır.", tv_find: "Televizyonu bul", tv_find_say: "Televizyonumu bul ve bağlan",
+    tv_on: "Aç", tv_off: "Kapat", tv_what: "Ne izleyelim?", tv_play: (tv, x) => `${tv} televizyonunda şunu aç: ${x}`,
+    k_play: "Oynat", k_pause: "Durdur", k_volume_down: "Sesi kıs", k_volume_up: "Sesi aç", k_mute: "Sessize al", k_back: "Geri", k_home: "Ana ekran", tv_error: "Televizyon yanıt vermiyor.",
+    you_can_say: "Şöyle diyebilirsin", phrases: ["Televizyonu aç", "Filmi durdur", "YouTube'u aç"],
+    plus_note: "+ Not", plus_event: "+ Etkinlik", add_note: "Not ekle", add_event: "Etkinlik ekle", note_title: "Başlık (isteğe bağlı)", note_text: "Not", ev_title: "Etkinlik", ev_date: "Gün", ev_time: "Saat (boşsa tüm gün)",
+    save: "Kaydet", cancel: "Vazgeç", del: "Sil", confirm_del: (x) => `"${x}" silinsin mi?`, repeats_too: "Tekrar eden etkinliğin tamamı silinir.",
+    no_events: "Bu gün için etkinlik yok.", no_notes: "Henüz not yok. Robota \"şunu not al\" diyebilirsin.", all_day: "Tüm gün", prev_week: "Önceki hafta", next_week: "Sonraki hafta",
+    h_loading: "Kontrol ediliyor…", h_ok: "Sorun görünmüyor", h_sub: "Bir parçaya dokun, durumunu gör", h_offline: "Robota ulaşılamıyor", h_many: (n) => `${n} bölüm ilgi istiyor`,
+    h_neck: "Boyun kalibrasyon istiyor", h_controller: "Kontrol kartı yanıt vermiyor", h_board: "Bir servo kartı bulunamadı", h_brain: "Beyin ilgi istiyor", h_sim: "Simülasyon modu: gerçek donanım bağlı değil",
+    kamera: "Kamera", cene: "Çene", guc: "Güç", fan: "Fan", beyin: "Beyin", yuz: "Yüz", boyun: "Boyun",
+    on: "Açık", off: "Kapalı", unknown: "Bilinmiyor", no_sensor: "Sensör yok", replies: "Yanıt veriyor", no_reply: "Yanıt vermiyor", status: "Durum", board: "Servo kartı", servos: "Servo",
+    face_now: "Son ifade", relay: "Servo gücü", current: "Akım", head_temp: "Kafa sıcaklığı", cpu_temp: "İşlemci sıcaklığı", uptime: "Açık kaldığı süre", disk: "Boş alan", controller: "ESP32-S3 kartı",
+    claude: "Claude anahtarı", present: "Ekli", missing: "Eksik", mic: "Mikrofon dinleme", calibration: "Kalibrasyon", done: "Yapıldı", not_done: "Yapılmadı", hours: (h) => h < 1 ? "1 saatten az" : h < 48 ? `${h} saat` : `${Math.floor(h / 24)} gün`,
+    servo_note: "Servolar geri bildirim göndermez. Hareketi başlat ve robota bakarak kontrol et.", neck_note: "Boyun, kalibrasyon yapılana kadar kilitli. Kalibrasyon robotun içindeki Raspberry Pi'de bu komutla yapılır:",
+    neck_guide: "Adımlar README dosyasının \"Neck\" bölümünde.",
+    a_test: "Hareketi dene", a_fan_on: "Fanı çalıştır", a_fan_off: "Fanı kapat", a_relax: "Servoları serbest bırak", a_wake: "Servoları uyandır", a_cam_on: "Kamerayı aç", a_cam_off: "Kamerayı kapat", a_key: "Anahtarı ekle", a_retry: "Tekrar dene",
+    relax_q: "Servolar serbest bırakılsın mı?", relax_text: "Servoların gücü kesilir. Kafa kendi ağırlığıyla düşebilir, elinle destekle.", fan_q: "Fan kapatılsın mı?", fan_text: "Kafanın içi ısınabilir. Sıcaklık sensörü olmadığı için uygulama seni uyaramaz.",
+    expr: { neutral: "Sakin", happy: "Mutlu", sad: "Üzgün", surprised: "Şaşkın", angry: "Kızgın" },
+    camera: "Kamera", look_around: "Kendiliğinden etrafa bakıp yorum yapsın", never: "Hiçbir zaman", robot_name: "Robotun adı", your_name: "Sana nasıl seslensin?",
+    voice: "Sesi", voice_kind: "Ses", volume: "Ses düzeyi", download: "indirilecek", downloading: "Ses indiriliyor, birkaç dakika sürebilir.", tones: ["Doğal", "Sakin", "Enerjik", "Kalın"],
+    character: "Kişiliği", characters: { friendly: "Dost", calm: "Sakin", funny: "Esprili", professional: "Asistan", motivator: "Koç" }, character_text: "Kendi sözlerinle anlat (isteğe bağlı)",
+    says: { friendly: "Hoş geldin! Günün nasıl geçti?", calm: "Buradayım. Acelemiz yok.", funny: "Geldin mi? Fanım bile heyecanlandı.", professional: "Hazırım. Sıradaki iş nedir?", motivator: "Hadi, bugün o işi bitiriyoruz!" },
+    computers: "Bilgisayarlar", tools_n: (n) => `${n} araç`, api_key: "Claude API anahtarı", key_saved: "Kayıtlı. Değiştirmek için yenisini yaz.", key_none: "sk-ant-…", save_key: "Anahtarı kaydet",
+    key_hint: "Anahtarın robotunda saklanır. Kullanım ücreti kendi Claude hesabına yazılır.", model: "Model", model_hint: "Haiku en ucuzu. SolidWorks gibi uzun işler için Sonnet daha iyi sonuç verir.",
+    cost: "Bu oturumun tahmini maliyeti", memories: "Senin hakkında hatırladıkları", no_memories: "Henüz bir şey yok.", language: "Dil", forget: "Eşleştirmeyi kaldır", confirm_forget: "Bu telefonun eşleştirmesi kaldırılsın mı?", saved: "Kaydedildi",
+    w_words: "Kaydedildi, ama mikrofon bu adı tanımıyor. Benzer sesli gerçek bir kelime seçersen daha iyi duyar.", w_later: "Kaydedildi. Robot yeniden bağlanınca uygulanacak.",
+    pair_start: "Robottan kod iste", pair_listen: "Robotun söylediği 4 haneli kod", again: "Yeni kod", wrong: "Kod yanlış.", rejected: "Robot bu telefonu artık tanımıyor. Tekrar giriş yap.",
+    login: "Giriş yap", signup: "Hesabını oluştur", to_login: "Zaten hesabım var", to_signup: "Hesabım yok, kayıt ol", username: "Kullanıcı adı", password: "Şifre (en az 8 karakter)", create: "Hesabı oluştur",
+    account: "Hesap", logout: "Çıkış yap", change_password: "Şifre değiştir", owner: "sahip", member: "üye", login_hint: "Evden uzaktaysan Tailscale açık olmalı.",
+    signup_hint: "Robotun yanında ol: sana sesli bir kod söyleyecek.", first_hint: "İlk hesap robotun sahibi olur. Robotun yanında ol: sana sesli bir kod söyleyecek.",
     old_password: "Mevcut şifre", new_password: "Yeni şifre (en az 8 karakter)", confirm_logout: "Bu telefondan çıkış yapılsın mı?",
+    install_ios: "Uygulama gibi kullanmak için Safari'de Paylaş, sonra \"Ana Ekrana Ekle\".", install_android: "Uygulama gibi kullanmak için Chrome menüsünden \"Ana ekrana ekle\".",
   },
   en: {
-    send: "Send", placeholder: "Message the robot…", pair_title: "Pair with your robot",
-    pair_hint: "Your phone must be on the robot's Wi-Fi (or Tailscale).",
-    pair_start: "Get a code", pair_listen: "The robot says a 4-digit code out loud. Type it here:",
-    pair: "Pair", again: "New code", menu: "Menu", close: "Close", model: "Model",
-    model_hint: "Haiku is the cheapest. Sonnet does better on long jobs such as SolidWorks.",
-    cost: "Estimated cost this session", new_chat: "New chat", language: "Language", forget: "Unpair this phone",
-    computers: "Computers", no_computer: "No computer connected. The Robot Head app must be open on your computer at home.",
-    tools: "tools", online: "online", offline: "offline", working: "working", thinking: "Thinking",
-    pc_on: (n) => `💻 ${n} connected`, pc_off: "💻 no computer connected",
-    wants: (s, n) => `${s} wants to run ${n}`, on_pc: (c) => ` (on ${c})`,
-    allow: "Allow", always: "Always allow", deny: "Deny",
-    wrong: "Wrong code.", rejected: "The robot no longer accepts this phone. Pair again.",
-    setup: "The robot has no Claude API key yet. Add it in the Robot Head app on your computer.",
-    install_ios: "To use it like an app: in Safari tap Share ⬆️ → \"Add to Home Screen\".",
-    install_android: "To use it like an app: Chrome menu ⋮ → \"Add to Home screen\".",
-    confirm_forget: "Unpair this phone?", saved: "Saved",
-    login: "Log in", signup: "Sign up", username: "Username", password: "Password (at least 8 characters)",
-    create: "Create account", account: "Account", logout: "Log out", change_password: "Change password",
-    owner: "owner", member: "member", login_hint: "Log in if you have an account on this robot. Away from home, Tailscale must be on.",
-    signup_hint: "To sign up you must be next to the robot: it will say a code out loud.",
-    first_hint: "This robot has no accounts yet. The first one becomes the owner. Stand next to the robot: it will say a code out loud.",
+    nav_chat: "Chat", nav_ev: "Home", nav_notes: "Notes", nav_health: "Care", nav_settings: "Settings",
+    hello: (n) => n ? `Hi ${n}, what's next?` : "Hi, what's next?", ask_me: "What should I do?", send: "Send",
+    resume: "Continue the chat", new_chat: "New chat", to_home: "Back to the home screen", on_pc_title: "Do it on your computer",
+    confirm_new: "Start a new chat?", confirm_new_text: "This conversation is deleted. Your notes and calendar stay.",
+    tiles: [["cube", "Draw a part", "SolidWorks", "Draw this in SolidWorks: "], ["print", "Send a print", "3D printer", "Send this file to the 3D printer: "],
+            ["mail", "Send a file", "Outlook", "Send this file with Outlook: "], ["code", "Write code", "Claude Code", "Have Claude Code write this: "]],
+    need_key: "Add your Claude key", need_key_sub: "The robot needs it to talk",
+    no_computer: "No computer connected. The Robot Head app must be open on your computer at home.",
+    pc_on: (n) => `${n} connected`, pc_off: "No computer connected", offline: "Offline", thinking: "Thinking…", failed: "That didn't work",
+    cam_on: "Camera on", cam_off: "Camera off", cam_unknown: "Camera unknown",
+    cam_on_text: "The robot can see with its camera.", cam_off_text: "The robot can't see right now.", cam_unknown_text: "Can't reach the robot, so the camera's state is unknown.",
+    cam_fail: "Couldn't reach the robot. The camera has not changed.",
+    wants: (n) => `Allow ${n}`, on_pc: (c) => `Runs on ${c}.`, on_server: (s) => `Runs on ${s}.`, details: "Details",
+    allow: "Allow", always: "Always allow", deny: "Deny", yes: "Yes", no: "No", declined: "Declined",
+    p_calendar_add: "Add this to the calendar?", p_calendar_delete: "Delete this from the calendar?", p_camera_on: "Switch the camera on?",
+    p_camera_comments: "Look around now and then?", every: (m) => `Every ${m} minutes`,
+    tv_none: "No TV connected", tv_none_text: "Switch the TV on, on the same Wi-Fi as the robot. The robot finds it and connects.", tv_find: "Find my TV", tv_find_say: "Find my TV and connect to it",
+    tv_on: "On", tv_off: "Off", tv_what: "What shall we watch?", tv_play: (tv, x) => `Play this on the ${tv} TV: ${x}`,
+    k_play: "Play", k_pause: "Pause", k_volume_down: "Volume down", k_volume_up: "Volume up", k_mute: "Mute", k_back: "Back", k_home: "Home screen", tv_error: "The TV doesn't answer.",
+    you_can_say: "You can say", phrases: ["Turn on the TV", "Pause the film", "Open YouTube"],
+    plus_note: "+ Note", plus_event: "+ Event", add_note: "Add note", add_event: "Add event", note_title: "Title (optional)", note_text: "Note", ev_title: "Event", ev_date: "Day", ev_time: "Time (empty = all day)",
+    save: "Save", cancel: "Cancel", del: "Delete", confirm_del: (x) => `Delete "${x}"?`, repeats_too: "Every repeat of this event is deleted.",
+    no_events: "Nothing on this day.", no_notes: "No notes yet. You can tell the robot \"write this down\".", all_day: "All day", prev_week: "Previous week", next_week: "Next week",
+    h_loading: "Checking…", h_ok: "No problems found", h_sub: "Tap a part to see its state", h_offline: "Can't reach the robot", h_many: (n) => `${n} parts need attention`,
+    h_neck: "The neck needs calibration", h_controller: "The servo controller doesn't answer", h_board: "A servo board is missing", h_brain: "The brain needs attention", h_sim: "Simulation: no real hardware connected",
+    kamera: "Camera", cene: "Jaw", guc: "Power", fan: "Fan", beyin: "Brain", yuz: "Face", boyun: "Neck",
+    on: "On", off: "Off", unknown: "Unknown", no_sensor: "No sensor", replies: "Answers", no_reply: "Doesn't answer", status: "State", board: "Servo board", servos: "Servos",
+    face_now: "Last expression", relay: "Servo power", current: "Current", head_temp: "Head temperature", cpu_temp: "Processor temperature", uptime: "Running for", disk: "Free space", controller: "ESP32-S3 board",
+    claude: "Claude key", present: "Added", missing: "Missing", mic: "Microphone listening", calibration: "Calibration", done: "Done", not_done: "Not done", hours: (h) => h < 1 ? "less than 1 h" : h < 48 ? `${h} h` : `${Math.floor(h / 24)} days`,
+    servo_note: "Servos send nothing back. Start the movement and watch the robot.", neck_note: "The neck stays locked until it is calibrated, on the Raspberry Pi inside the robot, with this command:",
+    neck_guide: "The steps are under \"Neck\" in the README.",
+    a_test: "Try the movement", a_fan_on: "Switch the fan on", a_fan_off: "Switch the fan off", a_relax: "Let the servos go limp", a_wake: "Wake the servos", a_cam_on: "Switch the camera on", a_cam_off: "Switch the camera off", a_key: "Add the key", a_retry: "Try again",
+    relax_q: "Let the servos go limp?", relax_text: "The servos lose power. The head can drop under its own weight, so support it with your hand.", fan_q: "Switch the fan off?", fan_text: "The head can get warm. There is no temperature sensor, so the app can't warn you.",
+    expr: {},
+    camera: "Camera", look_around: "Look around and comment by itself", never: "Never", robot_name: "Robot's name", your_name: "What should it call you?",
+    voice: "Voice", voice_kind: "Voice", volume: "Volume", download: "will download", downloading: "Downloading the voice, this can take a few minutes.", tones: ["Natural", "Calm", "Lively", "Deep"],
+    character: "Personality", characters: { friendly: "Friend", calm: "Calm", funny: "Funny", professional: "Assistant", motivator: "Coach" }, character_text: "In your own words (optional)",
+    says: { friendly: "Welcome back! How was your day?", calm: "I'm here. No rush.", funny: "You're back? Even my fan got excited.", professional: "Ready. What's next?", motivator: "Come on, we're finishing it today!" },
+    computers: "Computers", tools_n: (n) => `${n} tools`, api_key: "Claude API key", key_saved: "Saved. Type a new one to replace it.", key_none: "sk-ant-…", save_key: "Save the key",
+    key_hint: "Your key stays on your robot. Usage is billed to your own Claude account.", model: "Model", model_hint: "Haiku is the cheapest. Sonnet does better on long jobs such as SolidWorks.",
+    cost: "Estimated cost this session", memories: "What it remembers about you", no_memories: "Nothing yet.", language: "Language", forget: "Unpair this phone", confirm_forget: "Unpair this phone?", saved: "Saved",
+    w_words: "Saved, but the microphone doesn't know this name. A real word that sounds similar works better.", w_later: "Saved. The robot gets it when it reconnects.",
+    pair_start: "Get a code from the robot", pair_listen: "The 4-digit code the robot says", again: "New code", wrong: "Wrong code.", rejected: "The robot no longer accepts this phone. Log in again.",
+    login: "Log in", signup: "Create your account", to_login: "I already have an account", to_signup: "I have no account, sign up", username: "Username", password: "Password (at least 8 characters)", create: "Create account",
+    account: "Account", logout: "Log out", change_password: "Change password", owner: "owner", member: "member", login_hint: "Away from home, Tailscale must be on.",
+    signup_hint: "Stand next to the robot: it will say a code out loud.", first_hint: "The first account becomes the owner. Stand next to the robot: it will say a code out loud.",
     old_password: "Current password", new_password: "New password (at least 8 characters)", confirm_logout: "Log out on this phone?",
+    install_ios: "To use it like an app, tap Share in Safari, then \"Add to Home Screen\".", install_android: "To use it like an app, choose \"Add to Home screen\" in the Chrome menu.",
   },
 };
 const $ = (id) => document.getElementById(id);
+const all = (sel) => document.querySelectorAll(sel);
 let lang = localStorage.getItem("rh_lang") || ((navigator.language || "").startsWith("tr") ? "tr" : "en");
 const t = (k, ...a) => { const v = (T[lang] || T.en)[k] ?? T.en[k] ?? k; return typeof v === "function" ? v(...a) : v; };
-function applyLang() {
-  document.documentElement.lang = lang;
-  document.querySelectorAll("[data-t]").forEach((n) => { n.textContent = t(n.dataset.t); });
-  $("send-btn").textContent = t("send"); $("text").placeholder = t("placeholder"); $("m-lang").value = lang;
-  installTips(); updateHeader();
-  if (typeof updateAccount === "function" && $("m-account-row")) updateAccount();
+
+function el(tag, cls, ...kids) { const n = document.createElement(tag); if (cls) n.className = cls; n.append(...kids.filter((k) => k != null)); return n; }
+function icon(name) { const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"); s.setAttribute("aria-hidden", "true"); const u = document.createElementNS("http://www.w3.org/2000/svg", "use"); u.setAttribute("href", "#i-" + name); s.append(u); return s; }
+function btn(label, cls, fn) { const b = el("button", cls, label); b.type = "button"; b.addEventListener("click", fn); return b; }
+function iconBtn(name, label, cls, fn) { const b = btn(icon(name), cls, fn); b.setAttribute("aria-label", label); return b; }
+const kv = (k, v) => el("div", "kv", el("span", "", k), el("span", "", v));
+const pretty = (name) => { const s = name.replace(/[_-]+/g, " ").trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
+
+let toastTimer;
+function toast(text) { $("toast").textContent = text; $("toast").hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { $("toast").hidden = true; }, 3500); }
+/** Small form or question. Resolves to {field: value}, or null when cancelled. */
+function dialog(title, text, fields = [], ok = t("save")) {
+  $("dlg-title").textContent = title; $("dlg-text").textContent = text || ""; $("dlg-text").hidden = !text; $("dlg-ok").textContent = ok;
+  $("dlg-fields").replaceChildren(...fields.map((f) => {
+    const i = document.createElement(f.type === "textarea" ? "textarea" : "input");
+    if (f.type !== "textarea") i.type = f.type || "text"; else i.rows = 4;
+    i.name = f.name; i.id = "f-" + f.name; i.value = f.value || ""; i.required = !!f.required;
+    return el("label", "", el("span", "", f.label), i);
+  }));
+  $("dlg").returnValue = ""; $("dlg").showModal();
+  return new Promise((done) => $("dlg").addEventListener("close", () => {
+    done($("dlg").returnValue === "ok" ? Object.fromEntries([...$("dlg-fields").querySelectorAll("[name]")].map((i) => [i.name, i.value])) : null);
+    $("dlg-fields").replaceChildren();  // passwords don't stay in the page
+  }, { once: true }));
 }
 
-// key: from ?k= (the link the robot prints) or from pairing; kept on this phone only
-const url = new URL(location.href);
-if (url.searchParams.get("k")) {
-  localStorage.setItem("rh_key", url.searchParams.get("k"));
-  url.searchParams.delete("k"); history.replaceState(null, "", url.pathname + url.search);
+// away from home the page is opened through the relay, as https://relay/r/<robot id>/
+let BASE = (location.pathname.match(/^\/r\/[a-z0-9]+/) || [""])[0];
+const STORED_KEY = "rh_key" + BASE;  // one relay address can serve several robots
+let KEY = "";
+let ws = null, status = { online: false }, profile = null, me = null;
+
+async function api(path, method = "GET", body, base = BASE) {
+  const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", "X-App-Key": KEY },
+                                body: body === undefined ? undefined : JSON.stringify(body) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.error || `HTTP ${r.status}`); e.status = r.status; throw e; }
+  return data;
 }
-let KEY = localStorage.getItem("rh_key") || "";
-let ws = null, status = { online: false }, busyNode = null;
+const failed = (e) => toast(e.status === 502 ? t("h_offline") : `${t("failed")}: ${e.message}`);
+
+// ------------------------------------------------------------- navigation --
+const VIEWS = { chat: "chat", ev: "home", notes: "notes", health: "health", settings: "settings" };
+const LOAD = { ev: loadTvs, notes: loadNotes, health: loadHealth, settings: loadSettings };
+let view = "";
+for (const [v, i] of Object.entries(VIEWS)) {
+  const b = btn("", "", () => go(v === "chat" ? "home" : v)); b.dataset.v = v; b.append(icon(i), el("span")); $("nav").append(b);
+}
+function go(v) { if (location.hash.slice(1) === v) show(); else location.hash = v; }
+function show() {
+  const v = location.hash.slice(1); view = document.body.dataset.view = ["home", "chat", ...Object.keys(LOAD)].includes(v) ? v : "home";
+  for (const m of all("main.view")) m.hidden = m.id !== "v-" + view;
+  for (const b of $("nav").children) { if (b.dataset.v === (view === "home" ? "chat" : view)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
+  if (view === "chat") log.scrollTop = log.scrollHeight;
+  if (KEY && LOAD[view]) LOAD[view]();
+}
+window.addEventListener("hashchange", show);
+
+// ------------------------------------------------------------------- chat --
 const log = $("log");
+let busyNode = null, lastText = "";
+const running = [];  // tool calls without a result yet
+// the robot's own gestures and memory would drown the conversation; they only show when they fail
+const quiet = (server, name) => server === "robot-head" || (server === "assistant" && ["remember", "forget"].includes(name));
 
-function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
 function add(node) {
-  const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
-  if (busyNode && busyNode.parentNode) log.insertBefore(node, busyNode); else log.appendChild(node);
+  const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
+  if (busyNode && busyNode.parentNode) log.insertBefore(node, busyNode); else log.append(node);
   if (stick) log.scrollTop = log.scrollHeight;
 }
-function short(o) { const s = JSON.stringify(o); return s.length > 90 ? s.slice(0, 87) + "…" : s; }
+function step(name, server, args) {
+  const where = server.startsWith("laptop:") ? server.slice(7) : "";
+  const n = el("details", "step run", el("summary", "", icon("run"), el("span", "", pretty(name)), where ? el("span", "where", where) : null));
+  if (args && Object.keys(args).length) n.append(el("pre", "", JSON.stringify(args, null, 1)));
+  return n;
+}
 function render(ev) {
-  if (ev.type === "user") add(el("div", "msg user", (ev.voice ? "🎤 " : "") + ev.text));
+  if (ev.type === "user") { lastText = ev.text; add(el("div", "msg user", ev.text)); }
   else if (ev.type === "text_delta") {
-    let n = document.getElementById("live-" + ev.id);
-    if (!n) { n = el("div", "msg robot", ""); n.id = "live-" + ev.id; add(n); }
+    let n = $("live-" + ev.id);
+    if (!n) { n = el("div", "msg robot"); n.id = "live-" + ev.id; add(n); }
     n.textContent += ev.text;
     if (log.scrollHeight - log.scrollTop - log.clientHeight < 120) log.scrollTop = log.scrollHeight;
   }
-  else if (ev.type === "image") {
-    const img = el("img", "shot"); img.src = ev.src; img.alt = ev.name; img.loading = "lazy";
-    img.addEventListener("click", () => img.classList.toggle("big"));
-    add(img);
-  }
-  else if (ev.type === "text_cancel") { const n = document.getElementById("live-" + ev.id); if (n) n.remove(); }
+  else if (ev.type === "text_cancel") { const n = $("live-" + ev.id); if (n) n.remove(); }
   else if (ev.type === "text") {
-    const n = ev.id && document.getElementById("live-" + ev.id);
+    lastText = ev.text;
+    const n = ev.id && $("live-" + ev.id);
     if (n) { n.textContent = ev.text; n.removeAttribute("id"); } else add(el("div", "msg robot", ev.text));
   }
-  else if (ev.type === "tool_call") add(el("div", "tool", `→ ${ev.name} ${short(ev.args)}`));
-  else if (ev.type === "tool_result") add(el("div", "tool" + (ev.ok ? "" : " bad"), `  ${ev.ok ? "✓" : "✗"} ${ev.name}: ${ev.summary}`));
+  else if (ev.type === "image") { const img = el("img", "shot"); img.src = ev.src; img.alt = pretty(ev.name); add(img); }
+  else if (ev.type === "tool_call") {
+    const hide = quiet(ev.server, ev.name), node = step(ev.name, ev.server, ev.args);
+    running.push({ name: ev.name, node, hide }); if (!hide) add(node);
+  }
+  else if (ev.type === "tool_result") {
+    const i = running.findIndex((r) => r.name === ev.name);
+    const r = i >= 0 ? running.splice(i, 1)[0] : { node: step(ev.name, "", null), hide: ev.ok };
+    if (r.hide && ev.ok) return;
+    r.node.className = "step" + (ev.ok ? "" : " bad");
+    r.node.querySelector("svg").replaceWith(icon(ev.ok ? "ok" : "x"));
+    if (ev.summary) r.node.append(el("pre", "", ev.summary === "declined by user" ? t("declined") : ev.summary));
+    if (!r.node.parentNode) add(r.node);
+  }
   else if (ev.type === "notice") add(el("div", "notice", ev.text));
 }
-function computers() {
-  return Object.entries(status.servers || {}).filter(([n]) => n.startsWith("laptop:")).map(([n, s]) => [n.slice(7), s]);
+function clearLog() { log.replaceChildren(); busyNode = null; lastText = ""; running.length = 0; }
+function homeCards() { $("resume").hidden = !lastText; $("last").textContent = lastText; $("need-key").hidden = !status.needs_setup; }
+
+function say(text) {
+  text = text.trim();
+  if (!text) return false;
+  if (!ws || ws.readyState !== 1) { toast(t("offline")); return false; }
+  ws.send(JSON.stringify({ type: "chat", text })); go("chat"); return true;
 }
+for (const [form, input] of [["send", "text"], ["home-send", "home-text"]])
+  $(form).addEventListener("submit", (e) => { e.preventDefault(); if (say($(input).value)) $(input).value = ""; });
+$("chat-back").addEventListener("click", () => go("home"));
+$("resume").addEventListener("click", () => go("chat"));
+$("need-key").addEventListener("click", addKey);
+async function addKey() { go("settings"); setTimeout(() => $("s-key").focus(), 50); }
+$("chat-new").addEventListener("click", async () => {
+  if (lastText && !await dialog(t("confirm_new"), t("confirm_new_text"), [], t("new_chat"))) return;
+  if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: "reset" })); go("home"); } else toast(t("offline"));
+});
+
+// ------------------------------------------------ questions from the robot --
+const asks = new Map();  // approval cards for tools, by id; `sock` is set when another connection asked
+let askedElsewhere = () => false;  // the desktop app shows its own computer's questions itself
+function askCard(ev) {
+  const card = el("div", "ask"), row = el("div", "row"), pc = ev.computer || (ev.server.startsWith("laptop:") ? ev.server.slice(7) : "");
+  const more = el("details", "", el("summary", "", t("details")), el("pre", "", JSON.stringify(ev.args, null, 1)));
+  more.open = true;  // what will run is part of the question
+  card.append(el("div", "", el("b", "", t("wants", pretty(ev.name))), el("p", "", pc ? t("on_pc", pc) : t("on_server", ev.server))), more, row);
+  for (const [k, a] of [["allow", "yes"], ["deny", "no"], ["always", "always"]])
+    row.append(btn(t(k), a === "yes" ? "primary" : "", () => {
+      const sock = ev.sock || ws;
+      if (!sock || sock.readyState !== 1) { toast(t("offline")); return; }
+      sock.send(JSON.stringify({ type: "approve", id: ev.id, answer: a })); asks.delete(ev.id); cards();
+    }));
+  return card;
+}
+function pendingCard(p) {
+  const x = p.payload || {};
+  const text = p.kind === "calendar_add" && x.start ? `${x.title}, ${when(x.start)}` : p.kind === "camera_comments" ? t("every", x.minutes)
+    : p.kind === "calendar_delete" ? p.summary.replace(/^delete /, "") : p.kind === "camera_on" ? t("cam_off_text") : p.summary;
+  const card = el("div", "ask", el("div", "", el("b", "", t("p_" + p.kind)), el("p", "", text))), row = el("div", "row");
+  for (const yes of [true, false]) row.append(btn(t(yes ? "yes" : "no"), yes ? "primary" : "", async () => {
+    for (const b of row.children) b.disabled = true;
+    try { await api("/api/calendar/pending/" + p.id, "POST", { approve: yes }); if (view === "notes") loadNotes(); }
+    catch (e) { failed(e); cards(); }
+  }));
+  card.append(row); return card;
+}
+function cards() {
+  const pending = status.pending || [], make = () => [...[...asks.values()].map(askCard), ...pending.map(pendingCard)];
+  for (const box of all(".all-cards")) box.replaceChildren(...make());
+  $("note-cards").replaceChildren(...pending.filter((p) => p.kind.startsWith("calendar")).map(pendingCard));
+  navDot("chat", asks.size + pending.length > 0);
+}
+function navDot(v, on) { $("nav").querySelector(`[data-v=${v}]`).classList.toggle("dot", on); }
+
+// ------------------------------------------------------------- connection --
+const computers = () => Object.entries(status.servers || {}).filter(([n]) => n.startsWith("laptop:")).map(([n, s]) => [n.slice(7), s]);
+const robotName = () => status.robot_name || (profile && profile.name) || "Vision";
 function updateHeader() {
-  $("dot").className = "dot" + (status.online && status.state === "ready" ? " on" : "");
-  if (status.name) { $("robot-name").textContent = status.name; }
   const pcs = computers();
-  let sub = status.online ? (pcs.length ? t("pc_on", pcs.map(([n]) => n).join(", ")) : t("pc_off")) : t("offline");
-  $("sub").textContent = sub;
-  // busy indicator
-  if (status.busy && status.online) {
-    if (!busyNode) { busyNode = el("div", "busy", t("thinking")); log.appendChild(busyNode); log.scrollTop = log.scrollHeight; }
-  } else if (busyNode) { busyNode.remove(); busyNode = null; }
-  // menu contents
-  const list = $("computers"); list.replaceChildren(el("div", "hint", t("computers")));
-  if (!pcs.length) list.appendChild(el("p", "hint", t("no_computer")));
-  for (const [n, s] of pcs) { const kv = el("div", "kv"); kv.append(el("span", "", "💻 " + n), el("span", "", s)); list.appendChild(kv); }
-  const sel = $("m-model");
-  if (status.models && sel.options.length !== status.models.length) {
-    sel.replaceChildren(); for (const m of status.models) { const o = el("option", "", m.label); o.value = m.id; sel.appendChild(o); }
+  for (const n of all(".pc-sub")) n.textContent = !status.online ? t("offline") : pcs.length ? t("pc_on", pcs.map(([p]) => p).join(", ")) : t("pc_off");
+  for (const n of all(".robot-name")) n.textContent = robotName();
+  $("no-pc").hidden = !status.online || pcs.length > 0;
+  const cam = !status.online || status.camera == null ? "unknown" : status.camera ? "on" : "off";
+  for (const b of all(".cam")) {
+    b.className = "cam " + cam; b.setAttribute("aria-pressed", String(cam === "on"));
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12v10H3zM15 11l6-3v8l-6-3"/><path class="slash" d="M3 3l18 18"/></svg>'; b.append(t("cam_" + cam));
   }
+  $("cam-text").textContent = t(`cam_${cam}_text`);
+  if (status.busy && status.online) {
+    if (!busyNode) { busyNode = el("div", "busy", t("thinking")); log.append(busyNode); log.scrollTop = log.scrollHeight; }
+  } else if (busyNode) { busyNode.remove(); busyNode = null; }
+  $("computers").replaceChildren(...(pcs.length ? pcs.map(([n, s]) => kv(n, t("tools_n", (s.match(/\d+/) || ["0"])[0]))) : [el("p", "hint", t("no_computer"))]));
+  const sel = $("m-model");
+  if (status.models && sel.options.length !== status.models.length) sel.replaceChildren(...status.models.map((m) => new Option(m.label, m.id)));
   if (status.model) sel.value = status.model;
   if (status.usage) $("m-cost").textContent = "$" + Number(status.usage.cost_usd || 0).toFixed(3);
+  homeCards();
 }
-
-function approvalCard(ev) {
-  if ($("ap-" + ev.id)) return;
-  const card = el("div", "approve"); card.id = "ap-" + ev.id;
-  const who = ev.server.startsWith("laptop:") ? ev.server.slice(7) : ev.server;
-  card.appendChild(el("div", "", t("wants", "Robot", ev.name) + (ev.computer ? t("on_pc", ev.computer) : ` (${who})`)));
-  card.appendChild(el("pre", "", JSON.stringify(ev.args, null, 1)));
-  const row = el("div", "row");
-  for (const [k, a] of [["allow", "yes"], ["always", "always"], ["deny", "no"]]) {
-    const b = el("button", a === "yes" ? "primary" : a === "no" ? "danger" : "", t(k));
-    b.addEventListener("click", () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "approve", id: ev.id, answer: a })); card.remove(); });
-    row.appendChild(b);
-  }
-  card.appendChild(row); $("approvals").appendChild(card);
-  if (navigator.vibrate) navigator.vibrate(80);
+async function toggleCamera() {
+  // unknown: the safe wish is "off"
+  const want = status.online && status.camera === false;
+  try { const r = await api("/api/camera", "PUT", { enabled: want }); status.camera = r.enabled; }
+  catch (e) { toast(e.status === 502 || !e.status ? t("cam_fail") : e.message); status.camera = e.status === 502 ? null : status.camera; }
+  updateHeader(); if (view === "health") loadHealth();
 }
+for (const b of all(".cam")) b.addEventListener("click", toggleCamera);
 
+function wsUrl() { return KEY && `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${BASE}/ws?k=${encodeURIComponent(KEY)}`; }
+function rejected() { localStorage.removeItem(STORED_KEY); KEY = ""; showPair(); $("pair-err").textContent = t("rejected"); }
 function connect() {
-  if (!KEY) { showPair(); return; }
+  if (!wsUrl()) { showPair(); return; }
   if (ws && ws.readyState <= 1) return;
-  const proto = location.protocol === "https:" ? "wss" : "ws";
-  const sock = new WebSocket(`${proto}://${location.host}/ws?k=${encodeURIComponent(KEY)}`);
+  const sock = new WebSocket(wsUrl());
   ws = sock;
-  sock.onopen = () => { status.online = true; updateHeader(); };
+  sock.onopen = () => { status.online = true; updateHeader(); loadProfile(); loadHealth(); };
   sock.onmessage = (m) => {
     const ev = JSON.parse(m.data);
-    if (ev.type === "history") { log.replaceChildren(); busyNode = null; ev.events.forEach(render); log.scrollTop = log.scrollHeight; }
-    else if (ev.type === "status") {
-      Object.assign(status, ev); updateHeader();
-      if (ev.needs_setup && !status._setupShown) { status._setupShown = true; add(el("div", "notice", t("setup"))); }
-    }
-    else if (ev.type === "approve") approvalCard(ev);
-    else if (ev.type === "approved") { const c = $("ap-" + ev.id); if (c) c.remove(); }
-    else if (ev.type === "cleared") { log.replaceChildren(); busyNode = null; }
-    else render(ev);
+    if (ev.type === "history") { clearLog(); ev.events.forEach(render); running.length = 0; log.scrollTop = log.scrollHeight; updateHeader(); }
+    else if (ev.type === "status") { const before = JSON.stringify(status.pending); Object.assign(status, ev); updateHeader(); if (JSON.stringify(status.pending) !== before) cards(); }
+    else if (ev.type === "approve") { if (!asks.has(ev.id) && !askedElsewhere(ev)) { asks.set(ev.id, ev); cards(); if (navigator.vibrate) navigator.vibrate(80); } }
+    else if (ev.type === "approved") { asks.delete(ev.id); cards(); }
+    else if (ev.type === "cleared") { clearLog(); homeCards(); }
+    else { render(ev); homeCards(); }
   };
   sock.onclose = (e) => {
-    status.online = false; updateHeader();
-    $("approvals").replaceChildren();  // they come back on reconnect if still open
-    if (e.code === 4403) { localStorage.removeItem("rh_key"); KEY = ""; add(el("div", "notice", t("rejected"))); showPair(); return; }
+    status.online = false;
+    for (const [id, ev] of asks) if (!ev.sock) asks.delete(id);  // they come back on reconnect if still open
+    updateHeader(); cards();
+    if (e.code === 4403) { rejected(); return; }
     setTimeout(() => { if (ws === sock && document.visibilityState === "visible") { ws = null; connect(); } }, 2500);
   };
 }
 // phones drop sockets in the background; reconnect when the app comes back
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (ws && ws.readyState > 1) ws = null; connect(); } });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { if (ws && ws.readyState > 1) ws = null; connect(); show(); } });
 
-$("send").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const v = $("text").value.trim();
-  if (!v || !ws || ws.readyState !== 1) return;
-  ws.send(JSON.stringify({ type: "chat", text: v })); $("text").value = "";
+// --------------------------------------------------------------- home: TV --
+async function tvSend(b, body) {
+  b.disabled = true;
+  try { await api("/api/tvs/control", "POST", body); } catch (e) { toast(e.status === 502 ? t("tv_error") : e.message); }
+  b.disabled = false;
+}
+async function loadTvs() {
+  let list; try { list = await api("/api/tvs"); } catch (e) { failed(e); return; }
+  if (!list.length) { $("tvs").replaceChildren(el("div", "tv", el("div", "", el("h2", "", t("tv_none")), el("p", "", t("tv_none_text"))), btn(t("tv_find"), "white", () => say(t("tv_find_say"))))); return; }
+  $("tvs").replaceChildren(...list.map((tv) => {
+    const keys = el("div", "keys");
+    const power = (on) => { const b = btn(t(on ? "tv_on" : "tv_off"), on ? "white" : "", () => tvSend(b, { tv: tv.name, on })); return b; };
+    const key = (k, i) => { const b = i ? iconBtn(i, t("k_" + k), "", () => tvSend(b, { tv: tv.name, key: k })) : btn(t("k_" + k), "", () => tvSend(b, { tv: tv.name, key: k })); return b; };
+    keys.append(power(true), power(false), key("play", "play"), key("pause", "pause"), key("volume_down", "minus"), key("volume_up", "plus"), key("mute", "mute"), key("back", "back"));
+    const input = el("input"); input.placeholder = t("tv_what"); input.setAttribute("aria-label", t("tv_what")); input.id = "tv-" + tv.name;
+    const form = el("form", "row", input, el("button", "white round", icon("send"))); form.lastChild.setAttribute("aria-label", t("send"));
+    form.addEventListener("submit", (e) => { e.preventDefault(); if (input.value.trim() && say(t("tv_play", tv.name, input.value.trim()))) input.value = ""; });
+    return el("div", "tv", el("h2", "", tv.name), keys, form);
+  }));
+}
+
+// ----------------------------------------------------- notes and calendar --
+const day = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const parseTime = (s) => { const [y, m, d, h = 0, min = 0] = s.split(/\D+/).map(Number); return new Date(y, m - 1, d, h, min); };
+const fmt = (d, o) => new Intl.DateTimeFormat(lang, o).format(d);
+function when(s) { const d = parseTime(s); return fmt(d, { weekday: "long", day: "numeric", month: "long" }) + (s.length > 10 ? " " + fmt(d, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : ""); }
+let picked = new Date(), events = [];
+function monday(d) { const m = new Date(d.getFullYear(), d.getMonth(), d.getDate()); m.setDate(m.getDate() - (m.getDay() + 6) % 7); return m; }
+async function loadNotes() {
+  try {
+    const [cal, notes] = await Promise.all([api(`/api/calendar?from=${day(monday(picked))}&days=7`), api("/api/notes")]);
+    events = cal.events; status.pending = cal.pending; cards(); drawWeek();
+    $("notes").replaceChildren(...(notes.length ? notes.map((n) => el("div", "item", el("div", "grow", n.title ? el("h3", "", n.title) : null, el("p", "", n.text)), remove("notes", n.id, n.title || n.text.slice(0, 40)))) : [el("p", "hint", t("no_notes"))]));
+  } catch (e) { failed(e); }
+}
+function remove(kind, id, label, note) {
+  return iconBtn("x", t("del") + ": " + label, "round", async () => {
+    if (!await dialog(t("confirm_del", label), note, [], t("del"))) return;
+    try { await api(`/api/${kind}/${id}`, "DELETE"); LOAD[view](); } catch (e) { failed(e); }
+  });
+}
+function drawWeek() {
+  const start = monday(picked); $("month").textContent = fmt(picked, { month: "long", year: "numeric" });
+  $("days").replaceChildren(...Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(start); d.setDate(d.getDate() + i);
+    const b = btn(fmt(d, { weekday: "short" }), events.some((e) => e.start.startsWith(day(d))) ? "has" : "", () => { picked = d; drawWeek(); });
+    b.append(el("b", "", d.getDate())); b.setAttribute("aria-pressed", String(day(d) === day(picked))); b.setAttribute("aria-label", fmt(d, { weekday: "long", day: "numeric", month: "long" })); return b;
+  }));
+  const today = events.filter((e) => e.start.startsWith(day(picked)));
+  $("events").replaceChildren(...(today.length ? today.map((e) => el("div", "item", el("span", "when", e.start.length > 10 ? e.start.slice(11) : t("all_day")), el("div", "grow", el("p", "", e.title)),
+    remove("calendar", e.id, e.title, e.repeat && e.repeat !== "none" ? t("repeats_too") : ""))) : [el("p", "item hint", t("no_events"))]));
+}
+for (const [id, n] of [["week-prev", -7], ["week-next", 7]]) $(id).addEventListener("click", () => { picked = new Date(picked.getFullYear(), picked.getMonth(), picked.getDate() + n); loadNotes(); });
+$("add-note").addEventListener("click", async () => {
+  const v = await dialog(t("add_note"), "", [{ name: "title", label: t("note_title") }, { name: "text", label: t("note_text"), type: "textarea", required: true }]);
+  if (v) try { await api("/api/notes", "POST", v); loadNotes(); } catch (e) { failed(e); }
+});
+$("add-event").addEventListener("click", async () => {
+  const v = await dialog(t("add_event"), "", [{ name: "title", label: t("ev_title"), required: true }, { name: "date", label: t("ev_date"), type: "date", value: day(picked), required: true }, { name: "time", label: t("ev_time"), type: "time" }]);
+  if (v) try { await api("/api/calendar", "POST", { title: v.title, start: v.date + (v.time ? " " + v.time : "") }); picked = parseTime(v.date); loadNotes(); } catch (e) { failed(e); }
 });
 
-async function api(path, method = "GET", body) {
-  const r = await fetch(path, { method, headers: { "Content-Type": "application/json", "X-App-Key": KEY },
-                                body: body === undefined ? undefined : JSON.stringify(body) });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
-  return data;
+// ------------------------------------------------------------ maintenance --
+// name, right side?, top of its button, point on the picture
+const PARTS = [["kamera", 0, 66, 119, 89], ["cene", 0, 126, 144, 144], ["guc", 0, 300, 149, 322], ["fan", 1, 6, 202, 21], ["beyin", 1, 56, 190, 71], ["yuz", 1, 106, 191, 95], ["boyun", 1, 240, 213, 261]];
+const FACE_BOARD = "PCA9685 (0x40)", BODY_BOARD = "PCA9685 (0x41)";
+let health = null, healthError = "", chosen = "";
+{
+  const lines = PARTS.map(([, r, y, x, py]) => `<path d="M${r ? 262 : 98} ${y + 22}L${x} ${py}"/><circle cx="${x}" cy="${py}" r="4" fill="currentColor"/>`).join("");
+  $("model").insertAdjacentHTML("beforeend", `<svg aria-hidden="true" viewBox="0 0 360 372">${lines}</svg>`);
+  for (const [k, r, y] of PARTS) { const b = btn("", "", () => { chosen = k; drawHealth(); }); b.dataset.p = k; b.style.cssText = `${r ? "right" : "left"}:4px;top:${y}px`; $("model").append(b); }
+}
+function problems() {
+  const p = {}, h = health;
+  if (status.needs_setup) p.beyin = t("need_key");
+  if (!h) return p;
+  if (!h.controller.ok) p.beyin = t("h_controller");
+  else if (h.pi.cpu_temp_c > 80) p.beyin = t("h_brain");
+  if (h.face_board === false) p.yuz = t("h_board");
+  if (h.body_board === false) p.cene = p.boyun = t("h_board");
+  if (h.controller.ok && !h.neck.calibrated) p.boyun = p.boyun || t("h_neck");
+  return p;
+}
+let healthRun = 0;
+async function loadHealth() {
+  const run = ++healthRun;
+  try { const h = await api("/api/health"); if (run !== healthRun) return; health = h; healthError = ""; }
+  catch (e) { if (run !== healthRun) return; health = null; healthError = e.message; }
+  drawHealth();
+}
+setInterval(() => { if (view === "health" && !acting && document.visibilityState === "visible" && status.online) loadHealth(); }, 15000);
+let acting = false;
+async function act(b, action) {
+  if (action === "relax" && !await dialog(t("relax_q"), t("relax_text"), [], t("a_relax"))) return;
+  if (action === "fan_off" && !await dialog(t("fan_q"), t("fan_text"), [], t("a_fan_off"))) return;
+  acting = b.disabled = true; healthRun++;
+  try { health = await api("/api/health", "POST", { action }); healthError = ""; } catch (e) { failed(e); }
+  acting = false; drawHealth();
+}
+function drawHealth() {
+  const p = problems(), bad = Object.keys(p), h = health, known = (v, a, b) => v == null ? t("unknown") : v ? a : b, onoff = (v) => known(v, t("on"), t("off"));
+  const part = chosen || bad[0] || "beyin";  // until the owner taps one, show the part with a problem
+  navDot("health", bad.length > 0 || !!healthError);
+  $("h-title").textContent = healthError ? t("h_offline") : !h ? t("h_loading") : bad.length > 1 ? t("h_many", bad.length) : bad.length ? p[bad[0]] : t("h_ok");
+  $("h-sub").textContent = h && h.simulated ? t("h_sim") : t("h_sub");
+  for (const b of $("model").querySelectorAll("button")) { const k = b.dataset.p; b.textContent = t(k); b.className = p[k] ? "warn" : ""; b.setAttribute("aria-pressed", String(k === part)); }
+  const out = [el("h2", "", t(part))], rows = (...r) => out.push(el("div", "", ...r)), note = (x) => out.push(el("p", "hint", x));
+  const action = (label, name, cls = "primary") => { const b = btn(label, cls, () => act(b, name)); b.disabled = acting; out.push(b); };
+  if (p[part]) out.push(el("p", "", p[part]));
+  if (part === "beyin") {
+    if (h) rows(kv(t("controller"), known(h.controller.ok, t("replies"), t("no_reply"))), kv(t("cpu_temp"), h.pi.cpu_temp_c == null ? t("unknown") : Math.round(h.pi.cpu_temp_c) + " °C"),
+      kv(t("uptime"), h.pi.uptime_s == null ? t("unknown") : t("hours", Math.floor(h.pi.uptime_s / 3600))), kv(t("disk"), Math.round(h.pi.disk_free_gb) + " GB"), kv(t("mic"), onoff(h.listening)));
+    rows(kv(t("claude"), t(status.needs_setup ? "missing" : "present")));
+    if (status.needs_setup) out.push(btn(t("a_key"), "primary", addKey));
+  }
+  if (!h) { if (healthError) { note(healthError); out.push(btn(t("a_retry"), "primary", loadHealth)); } }
+  else if (part === "kamera") { rows(kv(t("status"), onoff(h.camera_enabled))); out.push(btn(t(h.camera_enabled ? "a_cam_off" : "a_cam_on"), "primary", toggleCamera)); }
+  else if (part === "yuz") {
+    rows(kv(t("board") + " " + FACE_BOARD, known(h.face_board, t("replies"), t("no_reply"))), kv(t("servos"), "14 × MG90S"), kv(t("face_now"), t("expr")[h.expression] || pretty(h.expression)));
+    note(t("servo_note")); if (h.controller.ok && h.face_board !== false) action(t("a_test"), "test_face");
+  } else if (part === "cene") {
+    rows(kv(t("board") + " " + BODY_BOARD, known(h.body_board, t("replies"), t("no_reply"))), kv(t("servos"), "1 × MG996R"));
+    note(t("servo_note")); if (h.controller.ok && h.body_board !== false) action(t("a_test"), "test_jaw");
+  } else if (part === "boyun") {
+    rows(kv(t("board") + " " + BODY_BOARD, known(h.body_board, t("replies"), t("no_reply"))), kv(t("servos"), "7 × MG996R"), kv(t("calibration"), t(h.neck.calibrated ? "done" : "not_done")));
+    if (h.neck.on) { note(t("servo_note")); if (h.controller.ok && h.body_board !== false) action(t("a_test"), "test_neck"); }
+    else if (!h.neck.calibrated) { note(t("neck_note")); out.push(el("code", "", "python -m robot_head calibrate")); note(t("neck_guide")); }
+  } else if (part === "guc") {
+    rows(kv(t("relay"), onoff(h.servo_power)), kv(t("current"), h.servo_current_a == null ? t("no_sensor") : h.servo_current_a.toFixed(1) + " A"));
+    if (h.controller.ok) action(t(h.servo_power === false ? "a_wake" : "a_relax"), h.servo_power === false ? "wake" : "relax");
+  } else if (part === "fan") {
+    rows(kv(t("status"), onoff(h.fan)), kv(t("head_temp"), h.head_temp_c == null ? t("no_sensor") : Math.round(h.head_temp_c) + " °C"));
+    if (h.fan != null) action(t(h.fan ? "a_fan_off" : "a_fan_on"), h.fan ? "fan_off" : "fan_on");
+  }
+  $("part").replaceChildren(...out);
 }
 
-// --------------------------------------------------------- sign up / log in --
-let pairId = null, authMode = "login", me = null;
+// --------------------------------------------------------------- settings --
+const TONES = [{ speed: 1, pitch: 0 }, { speed: .9, pitch: -1 }, { speed: 1.15, pitch: 1.5 }, { speed: .95, pitch: -3 }];
+async function loadProfile() { try { profile = (await api("/api/profile")).profile; } catch (e) { return; } drawProfile(); }
+async function saveProfile(changes) {
+  try {
+    const r = await api("/api/profile", "PUT", changes); profile = r.profile;
+    toast(!r.warning ? t("saved") : r.warning.startsWith("saved, but") ? t("w_later") : t("w_words"));
+  } catch (e) { failed(e); }
+  drawProfile();
+}
+function chips(box, items) { $(box).replaceChildren(...items.map(([label, on, fn]) => { const b = btn(label, "", fn); b.setAttribute("aria-pressed", String(on)); return b; })); }
+function drawProfile() {
+  $("hello").textContent = t("hello", (profile && profile.owner_name) || "");
+  if (!profile) return;
+  const v = { speed: 1, pitch: 0, volume: 1, ...profile.voice };
+  for (const [id, value] of [["s-name", profile.name], ["s-owner", profile.owner_name], ["s-character-text", profile.personality_text], ["s-volume", v.volume]]) if (document.activeElement !== $(id)) $(id).value = value;
+  $("face-say").textContent = t("says")[profile.personality] || "";
+  chips("s-tone", TONES.map((x, i) => [t("tones")[i], x.speed === v.speed && x.pitch === v.pitch, () => saveProfile({ voice: x })]));
+  chips("s-character", Object.entries(t("characters")).map(([k, label]) => [label, k === profile.personality, () => saveProfile({ personality: k })]));
+  const m = profile.camera_comments_minutes;
+  $("s-look").replaceChildren(...[...new Set([0, 15, 30, 60, 120, m])].sort((a, b) => a - b).map((x) => new Option(x ? t("every", x) : t("never"), x))); $("s-look").value = m;
+}
+for (const [id, k] of [["s-name", "name"], ["s-owner", "owner_name"], ["s-character-text", "personality_text"]]) $(id).addEventListener("change", () => saveProfile({ [k]: $(id).value }));
+$("s-volume").addEventListener("change", () => saveProfile({ voice: { volume: Number($("s-volume").value) } }));
+$("s-look").addEventListener("change", () => saveProfile({ camera_comments_minutes: Number($("s-look").value) }));
+$("s-voice").addEventListener("change", () => { if ($("s-voice").selectedOptions[0].dataset.new) toast(t("downloading")); saveProfile({ voice: { name: $("s-voice").value } }).then(loadVoices); });
+async function loadVoices() {
+  let list = []; try { list = await api("/api/voices"); } catch (e) {}
+  $("s-voice-row").hidden = !list.length;
+  $("s-voice").replaceChildren(...list.map((v) => { const o = new Option(pretty(v.name.replace(/^(\w\w)_\w+-(\w+)-\w+$/, "$2 ($1)")) + (v.installed ? "" : `, ${t("download")}`), v.name, v.current, v.current); if (!v.installed) o.dataset.new = "1"; return o; }));
+}
+async function loadSettings() {
+  loadProfile(); loadVoices();
+  api("/api/config").then((r) => { $("s-key").placeholder = t(r.config.api_key ? "key_saved" : "key_none"); }).catch(() => {});
+  api("/api/memories").then((list) => $("memories").replaceChildren(...(list.length ? list.map((m) => el("div", "item", el("p", "grow", m.fact), remove("memories", m.id, m.fact))) : [el("p", "hint", t("no_memories"))]))).catch(() => {});
+}
+async function saveConfig(changes) {
+  try { await api("/api/config", "PUT", { ...(await api("/api/config")).config, ...changes }); toast(t("saved")); return true; } catch (e) { failed(e); return false; }
+}
+$("m-model").addEventListener("change", () => saveConfig({ model: $("m-model").value }));
+$("s-key-save").addEventListener("click", async () => { const k = $("s-key").value.trim(); if (k && await saveConfig({ api_key: k })) { $("s-key").value = ""; $("s-key").placeholder = t("key_saved"); } });
+$("m-lang").addEventListener("change", () => { lang = $("m-lang").value; localStorage.setItem("rh_lang", lang); applyLang(); show(); });
+
+// ------------------------------------------------------ sign up / log in --
+let pairId = null, authMode = "login", noAccounts = false;
 const deviceName = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "phone";
 async function showPair() {
-  $("pair").hidden = false; $("pair-err").textContent = "";
-  let has = true;
-  try { has = (await (await fetch("/api/account/status")).json()).has_accounts; } catch (e) {}
-  setAuthMode(has ? authMode : "signup", !has);
+  $("pair").hidden = false; let has = true;
+  try { has = (await (await fetch(BASE + "/api/account/status")).json()).has_accounts; } catch (e) {}
+  noAccounts = !has; setAuthMode(has ? authMode : "signup");
 }
-function setAuthMode(mode, first) {
-  authMode = mode;
-  $("tab-login").className = mode === "login" ? "active" : ""; $("tab-signup").className = mode === "signup" ? "active" : "";
-  $("tab-login").hidden = !!first;
-  $("login-box").hidden = mode !== "login"; $("signup-box").hidden = mode !== "signup";
-  $("pair-step1").hidden = false; $("pair-step2").hidden = true; $("pair-err").textContent = "";
-  $("a-pass").autocomplete = mode === "login" ? "current-password" : "new-password";
-  $("auth-hint").textContent = first ? t("first_hint") : t(mode + "_hint");
+function setAuthMode(mode) {
+  authMode = mode; const login = mode === "login";
+  $("auth-title").textContent = t(mode); $("auth-hint").textContent = noAccounts ? t("first_hint") : login && BASE ? "" : t(mode + "_hint");
+  $("a-login").hidden = !login; $("pair-start").hidden = login; $("pair-step2").hidden = true;
+  $("auth-switch").hidden = noAccounts; $("auth-switch").textContent = t(login ? "to_signup" : "to_login");
+  $("a-pass").autocomplete = login ? "current-password" : "new-password";
 }
-$("tab-login").addEventListener("click", () => setAuthMode("login"));
-$("tab-signup").addEventListener("click", () => setAuthMode("signup"));
+$("auth-switch").addEventListener("click", () => { $("pair-err").textContent = ""; setAuthMode(authMode === "login" ? "signup" : "login"); });
 function signedIn(r) {
-  KEY = r.token; localStorage.setItem("rh_key", KEY); me = { username: r.username, role: r.role };
-  $("a-pass").value = ""; $("pair").hidden = true; updateAccount(); connect();
+  KEY = r.token; localStorage.setItem(STORED_KEY, KEY); me = { username: r.username, role: r.role };
+  $("a-pass").value = ""; $("pair").hidden = true; updateAccount(); connect(); go("home");
 }
-$("a-login").addEventListener("click", async () => {
+async function login() {
   $("pair-err").textContent = "";
   try { signedIn(await api("/api/account/login", "POST", { username: $("a-user").value, password: $("a-pass").value, device: deviceName })); }
   catch (e) { $("pair-err").textContent = e.message; }
-});
-$("a-pass").addEventListener("keydown", (e) => { if (e.key === "Enter" && authMode === "login") $("a-login").click(); });
-$("pair-start").addEventListener("click", startPair);
-$("pair-again").addEventListener("click", startPair);
+}
+$("a-login").addEventListener("click", login);
+$("a-pass").addEventListener("keydown", (e) => { if (e.key === "Enter") (authMode === "login" ? login : startPair)(); });
 async function startPair() {
   $("pair-err").textContent = "";
   if ($("a-user").value.trim().length < 2) { $("pair-err").textContent = t("username"); $("a-user").focus(); return; }
   if ($("a-pass").value.length < 8) { $("pair-err").textContent = t("password"); $("a-pass").focus(); return; }
   try {
     pairId = (await api("/api/pair/start", "POST", { device: deviceName })).pair_id;
-    $("pair-step1").hidden = true; $("pair-step2").hidden = false; $("pair-code").value = ""; $("pair-code").focus();
+    $("pair-start").hidden = true; $("pair-step2").hidden = false; $("pair-code").value = ""; $("pair-code").focus();
   } catch (e) { $("pair-err").textContent = e.message; }
 }
-$("pair-finish").addEventListener("click", async () => {
-  $("pair-err").textContent = "";
-  try {
-    signedIn(await api("/api/account/signup", "POST", { pair_id: pairId, code: $("pair-code").value.trim(),
-      username: $("a-user").value, password: $("a-pass").value, device: deviceName }));
-  } catch (e) { $("pair-err").textContent = e.message === "wrong code" ? t("wrong") : e.message; }
-});
-$("pair-code").addEventListener("input", () => { if ($("pair-code").value.trim().length === 4) $("pair-finish").click(); });
-
-async function loadMe() {
-  try { me = await api("/api/account/me"); } catch (e) { me = null; }
-  updateAccount();
+$("pair-start").addEventListener("click", startPair); $("pair-again").addEventListener("click", startPair);
+let finishing = false;
+async function finishPair() {
+  if (finishing) return;
+  finishing = true; $("pair-err").textContent = "";
+  try { signedIn(await api("/api/account/signup", "POST", { pair_id: pairId, code: $("pair-code").value.trim(), username: $("a-user").value, password: $("a-pass").value, device: deviceName })); }
+  catch (e) { $("pair-err").textContent = e.message === "wrong code" ? t("wrong") : e.message; }
+  finishing = false;
 }
+$("pair-finish").addEventListener("click", finishPair);
+$("pair-code").addEventListener("input", () => { if ($("pair-code").value.trim().length === 4) finishPair(); });
+
 function updateAccount() {
-  $("m-account-row").hidden = !me; $("m-password").hidden = !me;
+  $("m-account-row").hidden = $("m-password").hidden = !me;
   if (me) $("m-account").textContent = `${me.username} (${t(me.role)})`;
-  $("m-forget").textContent = me ? t("logout") : t("forget");
+  $("m-forget").textContent = t(me ? "logout" : "forget");
 }
 $("m-password").addEventListener("click", async () => {
-  const old = prompt(t("old_password")); if (old === null) return;
-  const nw = prompt(t("new_password")); if (nw === null) return;
-  try { await api("/api/account/password", "POST", { old, new: nw }); alert(t("saved")); } catch (e) { alert(e.message); }
-});
-
-// ------------------------------------------------------------------- menu --
-$("btn-menu").addEventListener("click", () => { $("menu").hidden = false; });
-$("menu-close").addEventListener("click", () => { $("menu").hidden = true; });
-$("m-new").addEventListener("click", () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "reset" })); $("menu").hidden = true; });
-$("m-lang").addEventListener("change", () => { lang = $("m-lang").value; localStorage.setItem("rh_lang", lang); applyLang(); });
-$("m-model").addEventListener("change", async () => {
-  try {
-    const cur = (await api("/api/config")).config;
-    await api("/api/config", "PUT", { ...cur, model: $("m-model").value });
-  } catch (e) { alert(e.message); }
+  const v = await dialog(t("change_password"), "", [{ name: "old", label: t("old_password"), type: "password", required: true }, { name: "new", label: t("new_password"), type: "password", required: true }]);
+  if (v) try { await api("/api/account/password", "POST", v); toast(t("saved")); } catch (e) { failed(e); }
 });
 $("m-forget").addEventListener("click", async () => {
-  if (!confirm(me ? t("confirm_logout") : t("confirm_forget"))) return;
-  if (me) { try { await api("/api/account/logout", "POST", {}); } catch (e) {} me = null; updateAccount(); }
-  localStorage.removeItem("rh_key"); KEY = ""; if (ws) { ws.onclose = null; ws.close(); ws = null; }
-  $("menu").hidden = true; log.replaceChildren(); showPair();
+  if (!await dialog(t(me ? "confirm_logout" : "confirm_forget"), "", [], t(me ? "logout" : "forget"))) return;
+  if (me) { try { await api("/api/account/logout", "POST", {}); } catch (e) {} me = null; }
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  localStorage.removeItem(STORED_KEY); location.hash = ""; location.reload();  // nothing of the owner's stays in the page
 });
 
-function installTips() {
-  const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-  const tip = standalone ? "" : /iPhone|iPad/.test(navigator.userAgent) ? t("install_ios") : /Android/.test(navigator.userAgent) ? t("install_android") : "";
-  for (const id of ["install-tip", "install-tip2"]) { $(id).textContent = tip; $(id).hidden = !tip; }
+// ---------------------------------------------------------------- language --
+function applyLang() {
+  document.documentElement.lang = lang; $("m-lang").value = lang;
+  for (const n of all("[data-t]")) n.textContent = t(n.dataset.t);
+  for (const n of all("[data-ph]")) n.placeholder = t(n.dataset.ph);
+  for (const n of all("[data-al]")) n.setAttribute("aria-label", t(n.dataset.al));
+  for (const b of $("nav").children) b.lastChild.textContent = t("nav_" + b.dataset.v);
+  $("tiles").replaceChildren(...t("tiles").map(([i, a, b, start]) => {
+    const n = btn(icon(i), "", () => { $("home-text").value = start; $("home-text").focus(); }); n.append(el("span", "", a, el("span", "", b))); return n;
+  }));
+  chips("phrases", t("phrases").map((p) => [p, false, () => say(p)])); for (const b of $("phrases").children) b.removeAttribute("aria-pressed");
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  for (const n of all(".install")) n.textContent = standalone ? "" : deviceName === "iPhone" ? t("install_ios") : deviceName === "Android" ? t("install_android") : "";
+  updateHeader(); updateAccount(); drawProfile(); drawHealth(); cards();
 }
-
-fetch("/api/info").then((r) => r.json()).then((i) => { status.name = i.name; updateHeader(); }).catch(() => {});
-applyLang();
-connect();
-if (KEY) loadMe();
+function start() {
+  // key: from ?k= (the link the robot prints) or from signing in; kept on this phone only
+  const url = new URL(location.href);
+  if (url.searchParams.get("k")) {
+    localStorage.setItem(STORED_KEY, url.searchParams.get("k"));
+    url.searchParams.delete("k"); history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }
+  KEY = localStorage.getItem(STORED_KEY) || "";
+  applyLang(); show(); connect();
+  if (KEY) api("/api/account/me").then((m) => { me = m; updateAccount(); }).catch(() => {});
+}
 </script>
+<!-- The desktop app serves this same page with desktop.html in place of the next line. -->
+<script>start();</script>
 </body>
 </html>

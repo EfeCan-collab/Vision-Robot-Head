@@ -33,6 +33,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .accounts import Accounts
 from .agent import MODELS, Agent
+from .assets import asset
 from .assistant import Assistant, RobotUnreachable
 from .assistant_api import assistant_routes
 from .brain_extras import Announcer, Pairing, proxy_robot_mcp
@@ -394,7 +395,7 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
         return JSONResponse({
             "name": robot_name if robot_name != socket.gethostname() else "Robot Head",
             "short_name": "Robot", "start_url": "./", "scope": "./", "display": "standalone",
-            "background_color": "#f6f5f2", "theme_color": "#2f6fde",
+            "background_color": "#ffffff", "theme_color": "#1f3a93",
             "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
                       {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"}],
         }, media_type="application/manifest+json")
@@ -582,6 +583,7 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
             Route("/classic", classic),
             Route("/manifest.webmanifest", manifest),
             Route("/icon-{size}.png", icon),
+            Route("/assets/{name}", asset),
             Route("/api/config", get_config, methods=["GET"]),
             Route("/api/config", put_config, methods=["PUT"]),
             Route("/api/utterance", utterance, methods=["POST"]),
