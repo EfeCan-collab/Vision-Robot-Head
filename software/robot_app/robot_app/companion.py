@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -29,6 +30,11 @@ from .config import ServerConfig, _expand, user_config_dir
 from .mcp_hub import McpHub
 
 log = logging.getLogger(__name__)
+
+
+def clean_name(name: str) -> str:
+    """The computer name as the robot shows it (the brain keeps only these characters)."""
+    return "".join(c for c in str(name) if c.isalnum() or c in "-_.")[:40] or "laptop"
 
 
 def claude_desktop_config() -> Path:
@@ -61,19 +67,54 @@ class Companion:
         self.auto_approve = auto_approve
         self.always: set[str] = set()
         self._ask_lock = asyncio.Lock()
+        self.connected = False
+        self.rejected = False  # the robot refused the key (re-pair needed)
+        self.accepted: list[str] = []
+        self.ws = None  # open link to the robot, if any
+        self._remote: dict[str, asyncio.Future] = {}
+
+    def say(self, text: str) -> None:
+        """Progress messages; the desktop app shows these in its window."""
+        print(text)
+
+    async def ask_user(self, server: str, tool: str, args: dict) -> str:
+        """Returns "yes", "no" or "always". The terminal version asks on stdin."""
+        async with self._ask_lock:  # one question at a time
+            self.say(f"\nThe robot wants to run {server}/{tool}")
+            self.say("  " + json.dumps(args, ensure_ascii=False, indent=1)[:800].replace("\n", "\n  "))
+            answer = await anyio.to_thread.run_sync(input, "  allow? [y]es / [n]o / [a]lways for this tool: ")
+        answer = answer.strip().lower()
+        return "always" if answer.startswith("a") else "yes" if answer.startswith("y") else "no"
+
+    async def ask_remote(self, rid: str, tool: str, args: dict) -> str | None:
+        """Asks on the robot's chat pages (the phone app). None if the link drops."""
+        ws = self.ws
+        if ws is None:
+            return None
+        fut = asyncio.get_running_loop().create_future()
+        self._remote[rid] = fut
+        try:
+            await ws.send(json.dumps({"type": "ask", "id": rid, "name": tool, "args": args}, default=str))
+            return await fut
+        except (ConnectionClosed, OSError):
+            return None
+        finally:
+            self._remote.pop(rid, None)
+
+    async def cancel_remote(self, rid: str) -> None:
+        ws = self.ws
+        if ws is not None:
+            with contextlib.suppress(ConnectionClosed, OSError):
+                await ws.send(json.dumps({"type": "ask_cancel", "id": rid}))
 
     async def approve(self, server: str, tool: str, args: dict) -> bool:
         if self.auto_approve or tool in self.always or not self.hub.tools[tool].require_approval:
             return True
-        async with self._ask_lock:  # one question at a time
-            print(f"\nThe robot wants to run {server}/{tool}")
-            print("  " + json.dumps(args, ensure_ascii=False, indent=1)[:800].replace("\n", "\n  "))
-            answer = await anyio.to_thread.run_sync(input, "  allow? [y]es / [n]o / [a]lways for this tool: ")
-        answer = answer.strip().lower()
-        if answer.startswith("a"):
+        answer = await self.ask_user(server, tool, args)
+        if answer == "always":
             self.always.add(tool)
             return True
-        return answer.startswith("y")
+        return answer == "yes"
 
     async def handle_call(self, ws, msg: dict) -> None:
         cid, tool, args = msg.get("id"), msg.get("name"), msg.get("args") or {}
@@ -82,12 +123,12 @@ class Companion:
         if hub_tool is None:
             reply.update(is_error=True, content=f"unknown tool {tool!r} on {self.name}")
         elif not await self.approve(hub_tool.server, tool, args):
-            print(f"  declined {tool}")
+            self.say(f"  declined {tool}")
             reply.update(is_error=True, content="The user declined this tool call on their laptop.")
         else:
             try:
                 reply["content"] = await hub_tool.tool.call(args)
-                print(f"  ran {hub_tool.server}/{tool}")
+                self.say(f"  ran {hub_tool.server}/{tool}")
             except ToolError as e:
                 reply.update(is_error=True, content=e.content)
             except Exception as e:
@@ -106,10 +147,11 @@ class Companion:
                     await ws.send(json.dumps({"type": "hello", "name": self.name, "tools": tools}))
                     welcome = json.loads(await ws.recv())
                     accepted = welcome.get("accepted", [])
-                    print(f"Connected to the robot. It can now use {len(accepted)} tools from this laptop.")
+                    self.connected, self.accepted, self.ws = True, accepted, ws
+                    self.say(f"Connected to the robot. It can now use {len(accepted)} tools from this laptop.")
                     skipped = sorted(set(t["name"] for t in tools) - set(accepted))
                     if skipped:
-                        print(f"  (skipped, name already used on the robot: {', '.join(skipped)})")
+                        self.say(f"  (skipped, name already used on the robot: {', '.join(skipped)})")
                     delay = 2
                     tasks: set[asyncio.Task] = set()
                     try:
@@ -119,18 +161,30 @@ class Companion:
                                 task = asyncio.create_task(self.handle_call(ws, msg))
                                 tasks.add(task)
                                 task.add_done_callback(tasks.discard)
+                            elif msg.get("type") == "answer":
+                                fut = self._remote.get(str(msg.get("id")))
+                                if fut and not fut.done():
+                                    fut.set_result(str(msg.get("answer", "no")))
                     finally:
+                        self.ws = None
+                        for fut in self._remote.values():
+                            if not fut.done():
+                                fut.set_result(None)
                         for task in tasks:
                             task.cancel()
-                    print("Robot closed the connection.")
+                    self.connected = False
+                    self.say("Robot closed the connection.")
             except InvalidStatus as e:
+                self.connected = False
                 code = e.response.status_code
                 if code == 403:
-                    print("The robot rejected the app key. Copy it again from the robot's startup message.")
+                    self.rejected = True
+                    self.say("The robot rejected the app key. Copy it again from the robot's startup message.")
                     return
-                print(f"Robot answered HTTP {code}; retrying in {delay}s")
+                self.say(f"Robot answered HTTP {code}; retrying in {delay}s")
             except (OSError, ConnectionClosed, asyncio.TimeoutError) as e:
-                print(f"Not connected ({e.__class__.__name__}). Is the robot on and reachable? Retrying in {delay}s")
+                self.connected = False
+                self.say(f"Not connected ({e.__class__.__name__}). Is the robot on and reachable? Retrying in {delay}s")
             await asyncio.sleep(delay)
             delay = min(delay * 2, 60)
 

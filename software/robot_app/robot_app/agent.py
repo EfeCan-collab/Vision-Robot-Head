@@ -18,7 +18,6 @@ from .mcp_hub import McpHub
 
 log = logging.getLogger(__name__)
 
-MAX_STEPS_PER_TURN = 30
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 # Models that support server-side fallback when a safety classifier declines.
 # (Haiku doesn't; for it we just report the refusal.)
@@ -82,7 +81,7 @@ class Agent:
             # retry on a substitute model if a safety classifier declines
             extra = {"betas": [FALLBACK_BETA], "fallbacks": "default"}
 
-        for _ in range(MAX_STEPS_PER_TURN):
+        for _ in range(self.cfg.max_steps):
             response = await self.client.beta.messages.create(
                 model=self.cfg.model,
                 max_tokens=self.cfg.max_tokens,
@@ -122,7 +121,8 @@ class Agent:
                     results.append(await self._run_tool(block))
             self.messages.append({"role": "user", "content": results})
 
-        self.ui.notice(f"Stopped after {MAX_STEPS_PER_TURN} tool steps in one turn.")
+        self.ui.notice(f"Stopped after {self.cfg.max_steps} tool steps in one turn "
+                       "(raise max_steps in config.json for longer jobs). Say 'continue' to go on.")
 
     async def _run_tool(self, block) -> dict:
         args = block.input if isinstance(block.input, dict) else {}

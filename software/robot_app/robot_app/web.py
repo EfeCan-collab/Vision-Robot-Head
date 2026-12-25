@@ -30,6 +30,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .agent import MODELS, Agent
+from .brain_extras import Announcer, Pairing, proxy_robot_mcp
 from .companion_link import CompanionConnection, attach, detach
 from .config import load_config, read_raw, write_raw
 from .mcp_hub import McpHub
@@ -60,6 +61,7 @@ class WebUI:
     def __init__(self) -> None:
         self.sockets: set[WebSocket] = set()
         self.pending: dict[str, asyncio.Future] = {}
+        self.open_cards: dict[str, dict] = {}  # approval cards still waiting, re-sent to pages that reconnect
         self.agent: Agent | None = None
         self.history: list[dict] = []  # replayed to tabs that connect later
 
@@ -88,18 +90,27 @@ class WebUI:
     def notice(self, text: str) -> None:
         self._fire({"type": "notice", "text": text})
 
-    async def approve(self, server: str, name: str, args: dict) -> bool:
-        rid = secrets.token_hex(6)
+    async def ask(self, server: str, name: str, args: dict, rid: str | None = None, **extra) -> str:
+        """Shows an approval card on every open page; returns "yes", "no", "always" or
+        "cancelled" (answered somewhere else, e.g. in the desktop app's own window)."""
+        rid = rid or secrets.token_hex(6)
         fut = asyncio.get_running_loop().create_future()
         self.pending[rid] = fut
-        await self._send({"type": "approve", "id": rid, "server": server, "name": name, "args": args}, keep=False)
+        card = {"type": "approve", "id": rid, "server": server, "name": name, "args": args, **extra}
+        self.open_cards[rid] = card
+        await self._send(card, keep=False)
         try:
             answer = await asyncio.wait_for(fut, timeout=600)
         except asyncio.TimeoutError:
             answer = "no"
         finally:
             self.pending.pop(rid, None)
+            self.open_cards.pop(rid, None)
         await self._send({"type": "approved", "id": rid, "answer": answer}, keep=False)
+        return answer
+
+    async def approve(self, server: str, name: str, args: dict) -> bool:
+        answer = await self.ask(server, name, args)
         if answer == "always" and self.agent:
             self.agent.always_allowed.add(name)
         return answer in ("yes", "always")
@@ -224,9 +235,22 @@ def _env_key() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
 
 
-def build_app(config_path: Path, key: str, local_only: bool = False) -> Starlette:
+def build_app(config_path: Path, key: str, local_only: bool = False, port: int = 8790,
+              announce: bool = True, robot_name: str | None = None) -> Starlette:
     ui = WebUI()
     session = Session(config_path, ui)
+    robot_name = robot_name or socket.gethostname()
+
+    async def tell_pair_code(code: str, device: str) -> None:
+        # shown on pages that are open right now, not kept in the chat history
+        await ui._send({"type": "notice", "text": f"Pairing code for {device}: {code}"}, keep=False)
+        hub = session.hub
+        speak = hub.tools.get("speak") if hub else None
+        if speak:
+            spaced = ", ".join(code)
+            await speak.tool.call({"text": f"{spaced}. {spaced}.", "emotion": "happy"})
+
+    pairing = Pairing(key, tell_pair_code)
     local_hosts = {"127.0.0.1", "localhost"}
 
     def authorized(req) -> bool:
@@ -236,11 +260,36 @@ def build_app(config_path: Path, key: str, local_only: bool = False) -> Starlett
         got = req.query_params.get("k") or req.headers.get("x-app-key", "")
         return secrets.compare_digest(got.encode(), key.encode())
 
-    async def index(req: Request):
+    def page(name: str) -> str:
+        return resources.files("robot_app").joinpath(f"web/{name}").read_text(encoding="utf-8")
+
+    async def phone(req: Request):
+        """The phone app. Holds no secrets: it pairs with the spoken code and keeps the key
+        on the phone; every API call still needs the key."""
+        if local_only and (req.headers.get("host") or "").split(":")[0] not in local_hosts:
+            return Response(status_code=403)
+        return HTMLResponse(page("phone.html"), headers={"Cache-Control": "no-cache"})
+
+    async def classic(req: Request):
         if not authorized(req):
             return Response("Open the app from the link it printed / opened.", status_code=403)
-        html = resources.files("robot_app").joinpath("web/index.html").read_text(encoding="utf-8")
-        return HTMLResponse(html)
+        return HTMLResponse(page("index.html"))
+
+    async def manifest(req: Request):
+        return JSONResponse({
+            "name": robot_name if robot_name != socket.gethostname() else "Robot Head",
+            "short_name": "Robot", "start_url": "/", "display": "standalone",
+            "background_color": "#f6f5f2", "theme_color": "#2f6fde",
+            "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                      {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}],
+        }, media_type="application/manifest+json")
+
+    async def icon(req: Request):
+        size = req.path_params["size"]
+        if size not in ("180", "192", "512"):
+            return Response(status_code=404)
+        data = resources.files("robot_app").joinpath(f"web/icon-{size}.png").read_bytes()
+        return Response(data, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
     async def get_config(req: Request):
         if not authorized(req):
@@ -273,6 +322,8 @@ def build_app(config_path: Path, key: str, local_only: bool = False) -> Starlett
         ui.sockets.add(ws)
         await ws.send_json({"type": "history", "events": ui.history})
         await ws.send_json({"type": "status", **session.status})
+        for card in list(ui.open_cards.values()):
+            await ws.send_json(card)
         try:
             while True:
                 msg = await ws.receive_json()
@@ -317,20 +368,59 @@ def build_app(config_path: Path, key: str, local_only: bool = False) -> Starlett
             conn = CompanionConnection(name, ws.send_json)
             added = await session.add_companion(conn, list(hello.get("tools") or []))
             await ws.send_json({"type": "welcome", "accepted": added})
+            asks: dict[str, asyncio.Task] = {}
+
+            async def ask_pages(msg: dict) -> None:
+                # the laptop asks for approval on the phone / chat pages too; first answer wins
+                answer = await ui.ask(f"laptop:{name}", str(msg.get("name")), msg.get("args") or {},
+                                      rid=f"c-{name}-{msg.get('id')}", computer=name)
+                if answer != "cancelled":
+                    with contextlib.suppress(Exception):
+                        await ws.send_json({"type": "answer", "id": msg.get("id"), "answer": answer})
+
             while True:
                 msg = await ws.receive_json()
-                if msg.get("type") == "result":
+                t = msg.get("type")
+                if t == "result":
                     conn.resolve(msg)
+                elif t == "ask":
+                    task = asyncio.create_task(ask_pages(msg))
+                    asks[str(msg.get("id"))] = task
+                    task.add_done_callback(lambda _t, i=str(msg.get("id")): asks.pop(i, None))
+                elif t == "ask_cancel":
+                    fut = ui.pending.get(f"c-{name}-{msg.get('id')}")
+                    if fut and not fut.done():
+                        fut.set_result("cancelled")
         except WebSocketDisconnect:
             pass
         finally:
             if conn:
+                for rid, fut in list(ui.pending.items()):
+                    if rid.startswith(f"c-{conn.name}-") and not fut.done():
+                        fut.set_result("cancelled")
                 await session.remove_companion(conn)
+
+    async def info(req: Request):
+        return JSONResponse({"name": robot_name, "app": "robothead", "version": 2})
+
+    async def robot_mcp(req: Request):
+        if not authorized(req):
+            return Response(status_code=403)
+        cfg = load_config(config_path, must_exist=False)
+        robot = next((s for s in cfg.servers if s.name == "robot-head" and s.url), None)
+        if robot is None:
+            return JSONResponse({"error": "no robot server configured on the brain"}, status_code=404)
+        return await proxy_robot_mcp(req, robot.url, robot.headers)
+
+    announcer = Announcer(robot_name, port)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
         task = asyncio.create_task(session.run())
+        if announce and not local_only:
+            await announcer.start()
         yield
+        await announcer.stop()
         await session.queue.put(("stop", None))
         try:
             await asyncio.wait_for(task, timeout=5)
@@ -339,10 +429,17 @@ def build_app(config_path: Path, key: str, local_only: bool = False) -> Starlett
 
     return Starlette(
         routes=[
-            Route("/", index),
+            Route("/", phone),
+            Route("/classic", classic),
+            Route("/manifest.webmanifest", manifest),
+            Route("/icon-{size}.png", icon),
             Route("/api/config", get_config, methods=["GET"]),
             Route("/api/config", put_config, methods=["PUT"]),
             Route("/api/utterance", utterance, methods=["POST"]),
+            Route("/api/info", info, methods=["GET"]),
+            Route("/api/pair/start", pairing.start, methods=["POST"]),
+            Route("/api/pair/finish", pairing.finish, methods=["POST"]),
+            Route("/robot-mcp", robot_mcp, methods=["GET", "POST", "DELETE"]),
             WebSocketRoute("/ws", ws_endpoint),
             WebSocketRoute("/companion", companion_ws),
         ],
@@ -380,7 +477,7 @@ def run(config_path: Path, port: int = 8790, local_only: bool = False, open_brow
         print(f"  Also works as: http://{socket.gethostname()}.local:{port}/?k={key}")
     print(f"  App key (for the laptop companion): {key}")
     print(f"  Settings file: {config_path}")
-    app = build_app(config_path, key, local_only=local_only)
+    app = build_app(config_path, key, local_only=local_only, port=port)
     if open_browser:
         import threading
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()

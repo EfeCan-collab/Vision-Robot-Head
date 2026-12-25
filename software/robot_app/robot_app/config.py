@@ -68,6 +68,7 @@ class AppConfig:
     model: str = "claude-haiku-5-5"  # cheapest; switch in Settings or config.json
     effort: str = "low"
     max_tokens: int = 16000
+    max_steps: int = 60  # tool calls in one turn; CAD work (e.g. SolidWorks) takes many
     api_key: str | None = None
     system_prompt: str = DEFAULT_SYSTEM
     servers: list[ServerConfig] = field(default_factory=list)
@@ -95,6 +96,7 @@ def load_config(path: str | Path, must_exist: bool = True) -> AppConfig:
         model=raw.get("model", AppConfig.model),
         effort=raw.get("effort", AppConfig.effort),
         max_tokens=int(raw.get("max_tokens", AppConfig.max_tokens)),
+        max_steps=int(raw.get("max_steps", AppConfig.max_steps)),
         api_key=raw.get("api_key") or None,
         system_prompt=raw.get("system_prompt", DEFAULT_SYSTEM),
     )
