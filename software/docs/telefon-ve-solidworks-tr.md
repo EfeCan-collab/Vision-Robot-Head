@@ -111,7 +111,7 @@ Telefonda **Ayarlar**'da bilgisayarının yanında araç sayısı görünür.
 
 ## 5. Diğer hazır MCP'ler
 
-Masaüstü uygulamasında **MCP'ler → Hazır MCP'ler** kısmında tek tıkla:
+Masaüstü uygulamasında **Araçlar → Hazır araçlar** kısmında tek tıkla:
 
 * **Claude Code:** "Robot, Claude Code'a sitemde karanlık mod ekletsene"
   dersin. Robot işi bilgisayarındaki Claude Code'a verir, iş bitince sonucu

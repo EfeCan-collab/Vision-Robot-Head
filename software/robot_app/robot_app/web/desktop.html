@@ -18,6 +18,7 @@
   .server .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .server .switch { font-size: 14px; }
   .choice { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 8px 8px 14px; border-radius: 18px; background: var(--soft); }
+  #relay-box button { background: var(--bg); }
   dialog.wide { width: min(560px, calc(100vw - 32px)); }
   dialog textarea.lines { font: 13px/1.5 ui-monospace, Consolas, monospace; }
   #wizard { position: fixed; inset: 0; z-index: 10; background: var(--bg); overflow: auto; }
@@ -64,7 +65,7 @@
     .hero h1 { font-size: 40px; max-width: 330px; margin: 12px 0 16px; }
     .hero img { right: max(-20px, calc(50% - 350px)); width: 280px; }
     .hero form { left: max(24px, calc(50% - 340px)); right: max(24px, calc(50% - 340px)); }
-    .tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+    .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     #v-settings .scroll, #v-health .scroll { padding: 0; }
     #v-settings .scroll > .stack { width: 100%; max-width: 720px; margin: 0 auto; }
     .face { padding-left: max(20px, calc(50% - 340px)); }
@@ -86,8 +87,12 @@
     #status .pic { flex: none; height: 236px; display: flex; justify-content: center; }
     #status .pic img { width: 91px; height: 236px; }
     #status .kv { border-color: rgb(23 33 43 / .14); }
+    #status .kv span { overflow-wrap: normal; }
     #status .kv span:first-child { color: inherit; }
     .hero { height: 310px; }
+  }
+  @media (min-width: 1040px) and (max-width: 1239px) {
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>
 
@@ -182,7 +187,7 @@
 <script>
 "use strict";
 Object.assign(T.tr, {
-  nav_pc: "Araçlar", recent: "Son işler", robot_state: "Robotun durumu", open_health: "Bakımı aç", this_pc: "Bu bilgisayar", pc_link: "Bu bilgisayar", state_row: "Genel durum",
+  nav_pc: "Araçlar", recent: "Son işler", robot_state: "Robotun durumu", open_health: "Bakımı aç", this_pc: "Bu bilgisayar", pc_link: "Bu bilgisayar", state_row: "Genel",
   no_computer: "Bu bilgisayar robota bağlı değil.", rejected: "Robot bu bilgisayarı artık kabul etmiyor. Yeniden eşleştir.",
   add_mcp: "+ MCP ekle", on_this_pc: "Bu bilgisayarda", on_robot: "Robotta", activity: "Etkinlik",
   on_this_pc_hint: "Bu programlar bilgisayarında çalışır. Uygulama açıkken robot bunları kullanabilir.",
@@ -483,7 +488,7 @@ async function refresh() {
   if (state.lang && state.lang !== lang) { lang = state.lang; applyLang(); }
   const r = state.robot, mine = state.local || {}, cd = state.claude_desktop || {}, auto = state.autostart || {};
   if (!r) showPair();
-  else if (r.key !== before) { if (ws) { ws.onclose = null; ws.close(); ws = null; } connect(); }
+  else if (r.key !== before) { if (ws) { ws.onclose = null; ws.close(); ws = null; } connect(); if (LOAD[view]) LOAD[view](); }
   drawFound(); drawPc(); drawStatus();
   $("robot-info").textContent = r ? `${r.name} (${r.host}:${r.port}) · ${mine.linked ? t("linked") + ", " + t("tools_n", (mine.tools || []).length) : t("not_linked")}` : "";
   $("s-phone").checked = state.phone_approval !== false; $("s-bg").checked = state.background !== false;

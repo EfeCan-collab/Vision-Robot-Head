@@ -138,7 +138,7 @@ Download `RobotHead.exe` from **Releases** and open it. It's one window
    minutes and allow 5 tries.
 3. **Claude API key:** paste it once. It's stored only on the robot
    (`~/.config/robothead/config.json`) and shown masked afterwards.
-4. **MCPs** tab: **+ Add MCP** with a command (`npx …`) or a URL, and pick
+4. **Tools** page: **+ Add MCP** with a command (`npx …`) or a URL, and pick
    where it runs:
    * **On this computer:** runs on your PC while the app is open (files,
      calendar, notes…). Each call pops up an approval card (Yes / No /
@@ -146,10 +146,14 @@ Download `RobotHead.exe` from **Releases** and open it. It's one window
    * **On the robot:** runs on the Pi, works even when your PC is off. Best
      for remote MCP servers with a URL.
    One click imports the servers you already have in Claude Desktop.
-5. **Chat** tab: talk to the robot by text (it still answers out loud).
-6. **Settings:** model and thinking level, **Connect to Claude Desktop**
+5. **Chat, Home, Notes, Care:** the same pages as the phone app (section 6),
+   with the robot's state beside them in a wide window.
+6. **Settings:** the phone app's settings plus thinking level, remote access, **Connect to Claude Desktop**
    (adds the robot as an MCP server in Claude Desktop, with a backup of
    its config), unpair, language.
+
+The window is the phone app's page (`web/phone.html`) with `web/desktop.html`
+added to it, so a change to a shared page shows up in both.
 
 The app keeps its settings in `%APPDATA%\RobotHead\` (`desktop.json`,
 `companion.json`). The `companion.json` format is the same as Claude
@@ -195,7 +199,7 @@ the first account is the owner, who can list and remove the others
 (`/api/account/users`, `/api/account/remove`). Wrong passwords are
 rate-limited. Note: everyone on one robot still shares one conversation.
 
-**Ready-made MCPs** (desktop app → MCPs): Claude Code (built in: the robot
+**Ready-made MCPs** (desktop app → Tools): Claude Code (built in: the robot
 hands coding jobs to Claude Code in a projects folder and reports back),
 Files, SolidWorks, 3D printer (`mcp-3d-printer-server`: Bambu, OctoPrint,
 Klipper, Prusa…) and Outlook (`outlook-desktop-mcp`). Pictures that tools

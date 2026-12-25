@@ -416,12 +416,12 @@ async def test_end_to_end(tmp: Path) -> None:
             assert (await http.post("/api/health", json={"action": "explode"})).status_code == 400
             assert not any("health" in t["name"] for t in calls[0]["tools"])
 
-            # TV buttons without a TV, and the pictures the phone app needs
+            # TV buttons without a TV, and the pictures the phone app needs (relative, for the relay)
             assert (await http.post("/api/tvs/control", json={"key": "pause"})).status_code == 502
             assert (await http.post("/api/tvs/control", json={"key": "nope"})).status_code == 400
             page = (await http.get("/")).text
             for name in ("head.webp", "robot.webp", "onest-latin.woff2", "onest-latin-ext.woff2"):
-                assert f"/assets/{name}" in page and (await http.get(f"/assets/{name}")).status_code == 200, name
+                assert f"assets/{name}" in page and f"/assets/{name}" not in page and (await http.get(f"/assets/{name}")).status_code == 200, name
             assert (await http.get("/assets/phone.html")).status_code == 404
 
             # robot gone: the app must not claim that the camera is off
