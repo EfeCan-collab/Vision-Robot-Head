@@ -41,6 +41,8 @@
   .robot { align-self: flex-start; background: var(--robot); }
   .tool { align-self: flex-start; font-size: 13px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
   .tool.bad { color: var(--bad); }
+  .shot { align-self: flex-start; max-width: min(85%, 420px); border-radius: 12px; border: 1px solid var(--line); cursor: zoom-in; }
+  .shot.big { max-width: 100%; cursor: zoom-out; }
   .notice { align-self: center; font-size: 13px; color: var(--muted); text-align: center; }
   form.send { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel); }
   /* pages */
@@ -66,6 +68,11 @@
   .approve pre { margin: 6px 0; font-size: 12px; white-space: pre-wrap; max-height: 140px; overflow: auto; }
   dialog { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); width: min(560px, 94vw); padding: 0; }
   dialog form { padding: 18px; display: grid; gap: 10px; }
+  .presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+  .preset { text-align: left; display: grid; gap: 4px; padding: 12px; border-radius: 12px; }
+  .preset b { font-size: 15px; }
+  .preset span { font-size: 13px; color: var(--muted); }
+  .preset.added { opacity: .55; }
 </style>
 </head>
 <body>
@@ -94,6 +101,11 @@
     <div class="row">
       <button class="primary" id="btn-add" data-t="add_mcp">+ MCP ekle</button>
       <button id="btn-import" hidden></button>
+    </div>
+    <div class="card">
+      <h2 data-t="presets">Hazır MCP'ler</h2>
+      <p class="hint" data-t="presets_hint">Tek tıkla ekle. Robot bunları telefondan istediğinde bu bilgisayarda çalıştırır.</p>
+      <div id="preset-list" class="presets"></div>
     </div>
     <div class="card">
       <h2 data-t="on_this_pc">Bu bilgisayarda</h2>
@@ -206,6 +218,21 @@
   </form>
 </dialog>
 
+<dialog id="preset-dialog">
+  <form method="dialog" id="preset-form">
+    <h2 id="p-title" style="margin:0;font-size:17px"></h2>
+    <p class="hint" id="p-desc"></p>
+    <p class="hint" id="p-needs"></p>
+    <div id="p-fields" style="display:grid; gap:10px"></div>
+    <label class="switch"><input type="checkbox" id="p-approval" checked><span data-t="ask_first">Her kullanımda onay iste</span></label>
+    <p class="err" id="p-err"></p>
+    <div class="row" style="justify-content:flex-end">
+      <button value="cancel" formnovalidate data-t="cancel">Vazgeç</button>
+      <button class="primary" id="p-save" data-t="add">Ekle</button>
+    </div>
+  </form>
+</dialog>
+
 <script>
 "use strict";
 const KEY = new URLSearchParams(location.search).get("k") || "";
@@ -224,6 +251,8 @@ const T = {
     cd_connect: "Claude Desktop'a bağla", cd_done: "Eklendi. Claude Desktop'ı yeniden başlat.", cd_already: "Zaten bağlı", bg_title: "Arka planda çalışma", bg_hint: "Telefondan istediğin işleri bu bilgisayarda yapabilmesi için uygulama açık kalmalı (bilgisayar uyku modunda olmamalı).",
     bg_keep: "Pencereyi kapatınca arka planda çalışmaya devam et", bg_auto: "Windows açılınca otomatik başlat",
     quit: "Uygulamadan tamamen çık", confirm_quit: "Uygulama kapanınca robot bu bilgisayardaki MCP'leri kullanamaz. Çıkılsın mı?",
+    presets: "Hazır MCP'ler", presets_hint: "Tek tıkla ekle. Robot bunları telefondan istediğinde bu bilgisayarda çalıştırır.",
+    needs: "Gerekenler: ", added_already: "eklendi", required: "Bu alan gerekli",
     phone_approval: "Bu bilgisayardaki araçlar için onayı telefondan da verebileyim",
     cd_missing: "Bu bilgisayarda Claude Desktop bulunamadı. Kurduktan sonra burada bir düğme çıkar.",
     language: "Dil", w_find_title: "Robotunu bul", w_find_hint: "Robot ve bu bilgisayar aynı Wi-Fi'da olmalı.",
@@ -251,6 +280,8 @@ const T = {
     cd_connect: "Connect to Claude Desktop", cd_done: "Added. Restart Claude Desktop.", cd_already: "Already connected", bg_title: "Running in the background", bg_hint: "The app must stay open (and the computer awake) for the robot to do jobs on this computer that you ask for from your phone.",
     bg_keep: "Keep running in the background when the window is closed", bg_auto: "Start automatically with Windows",
     quit: "Quit the app completely", confirm_quit: "When the app is closed the robot can't use this computer's MCP servers. Quit?",
+    presets: "Ready-made MCPs", presets_hint: "Add with one click. The robot runs them on this computer when you ask from your phone.",
+    needs: "Needs: ", added_already: "added", required: "This field is required",
     phone_approval: "Let me approve this computer's tools from my phone too",
     cd_missing: "Claude Desktop isn't installed on this computer. Install it and a button appears here.",
     language: "Language", w_find_title: "Find your robot", w_find_hint: "The robot and this computer must be on the same Wi-Fi.",
@@ -351,7 +382,22 @@ function add(node) { const atBottom = log.scrollHeight - log.scrollTop - log.cli
 function short(o) { const s = JSON.stringify(o); return s.length > 120 ? s.slice(0, 117) + "…" : s; }
 function render(ev) {
   if (ev.type === "user") add(el("div", "msg user", (ev.voice ? "🎤 " : "") + ev.text));
-  else if (ev.type === "text") add(el("div", "msg robot", ev.text));
+  else if (ev.type === "text_delta") {
+    let n = document.getElementById("live-" + ev.id);
+    if (!n) { n = el("div", "msg robot", ""); n.id = "live-" + ev.id; add(n); }
+    n.textContent += ev.text;
+    if (log.scrollHeight - log.scrollTop - log.clientHeight < 120) log.scrollTop = log.scrollHeight;
+  }
+  else if (ev.type === "image") {
+    const img = el("img", "shot"); img.src = ev.src; img.alt = ev.name; img.loading = "lazy";
+    img.addEventListener("click", () => img.classList.toggle("big"));
+    add(img);
+  }
+  else if (ev.type === "text_cancel") { const n = document.getElementById("live-" + ev.id); if (n) n.remove(); }
+  else if (ev.type === "text") {
+    const n = ev.id && document.getElementById("live-" + ev.id);
+    if (n) { n.textContent = ev.text; n.removeAttribute("id"); } else add(el("div", "msg robot", ev.text));
+  }
   else if (ev.type === "tool_call") add(el("div", "tool", `→ ${ev.server}/${ev.name} ${short(ev.args)}`));
   else if (ev.type === "tool_result") add(el("div", "tool" + (ev.ok ? "" : " bad"), `  ${ev.ok ? "✓" : "✗"} ${ev.name}: ${ev.summary}`));
   else if (ev.type === "notice") add(el("div", "notice", ev.text));
@@ -473,6 +519,88 @@ async function updateServer(where, name, patch) {
 }
 $("btn-import").addEventListener("click", async () => { await api("/api/local/import-claude-desktop", "POST", {}); await refresh(); });
 
+// ---------------------------------------------------------------- presets --
+// Each preset fills in an MCP server for this computer. Text is {tr, en}.
+const L = (o) => (typeof o === "string" ? o : o[lang] || o.en);
+const PRESETS = [
+  { id: "claude-code", title: "Claude Code",
+    desc: { tr: "Telefondan kod işi ver: Claude Code bilgisayarındaki projede çalışır, robot sonucu söyler.",
+            en: "Give coding jobs from your phone: Claude Code works in the project on your computer and the robot reports back." },
+    needs: { tr: "Claude Code kurulu ve giriş yapılmış olmalı (claude.com/claude-code).", en: "Claude Code installed and signed in (claude.com/claude-code)." },
+    fields: [{ id: "root", label: { tr: "Projeler klasörü", en: "Projects folder" }, placeholder: "C:\\Users\\you\\Projects", required: true },
+             { id: "mode", label: { tr: "İzin", en: "Permission" }, options: [["acceptEdits", { tr: "Dosyaları düzenleyebilir", en: "May edit files" }], ["plan", { tr: "Sadece plan yapar", en: "Plans only" }]] }],
+    build: (v) => ({ command: state.builtin.claude_code[0], args: state.builtin.claude_code[1],
+                     env: { CLAUDE_CODE_ROOT: v.root, CLAUDE_CODE_PERMISSION_MODE: v.mode } }) },
+  { id: "files", title: { tr: "Dosyalar", en: "Files" },
+    desc: { tr: "Robot seçtiğin klasördeki dosyaları okuyup yazabilir.", en: "The robot can read and write files in a folder you choose." },
+    needs: { tr: "Node.js (nodejs.org).", en: "Node.js (nodejs.org)." },
+    fields: [{ id: "folder", label: { tr: "Klasör", en: "Folder" }, placeholder: "C:\\Users\\you\\Documents", required: true }],
+    build: (v) => ({ command: "npx", args: ["-y", "@modelcontextprotocol/server-filesystem", v.folder] }) },
+  { id: "solidworks", title: "SolidWorks",
+    desc: { tr: "SolidWorks'te parça, taslak ve ekstrüzyon. Deneme aşamasında.", en: "Parts, sketches and extrusions in SolidWorks. Experimental." },
+    needs: { tr: "SolidWorks 2021–2025, Node.js 20+, SolidworksMCP-TS kurulumu (rehber: docs/telefon-ve-solidworks-tr.md).",
+             en: "SolidWorks 2021–2025, Node.js 20+, SolidworksMCP-TS built (guide: docs/telefon-ve-solidworks-tr.md)." },
+    fields: [{ id: "repo", label: { tr: "SolidworksMCP-TS klasörü", en: "SolidworksMCP-TS folder" }, value: "C:\\SolidworksMCP-TS", required: true },
+             { id: "sw", label: { tr: "SolidWorks klasörü", en: "SolidWorks folder" }, value: "C:\\Program Files\\SOLIDWORKS Corp\\SOLIDWORKS", required: true }],
+    build: (v) => ({ command: "node", args: [v.repo.replace(/[\\/]+$/, "") + "\\dist\\index.js"],
+                     env: { SOLIDWORKS_PATH: v.sw, ADAPTER_TYPE: "winax-enhanced" } }) },
+  { id: "printer", title: { tr: "3D yazıcı", en: "3D printer" },
+    desc: { tr: "Yazıcı durumunu sor, dosya gönder, baskı başlat veya durdur.", en: "Check the printer, send files, start or stop prints." },
+    needs: { tr: "Node.js 24 (nodejs.org). Bambu için LAN erişim kodu.", en: "Node.js 24 (nodejs.org). For Bambu, the LAN access code." },
+    fields: [{ id: "type", label: { tr: "Yazıcı sistemi", en: "Printer system" }, options: [["bambu", "Bambu Lab"], ["octoprint", "OctoPrint"], ["klipper", "Klipper (Moonraker)"], ["prusa", "PrusaLink / Prusa Connect"], ["creality", "Creality"], ["duet", "Duet"], ["repetier", "Repetier"]] },
+             { id: "host", label: { tr: "Yazıcının adresi (IP)", en: "Printer address (IP)" }, placeholder: "192.168.1.50", required: true },
+             { id: "key", label: { tr: "API anahtarı / Bambu erişim kodu", en: "API key / Bambu access code" }, secret: true },
+             { id: "serial", label: { tr: "Bambu seri no (sadece Bambu)", en: "Bambu serial (Bambu only)" } },
+             { id: "model", label: { tr: "Bambu modeli, ör. P1S (sadece Bambu)", en: "Bambu model, e.g. P1S (Bambu only)" } }],
+    build: (v) => {
+      const env = { PRINTER_TYPE: v.type, PRINTER_HOST: v.host };
+      if (v.type === "bambu") Object.assign(env, { BAMBU_TOKEN: v.key, BAMBU_SERIAL: v.serial, BAMBU_MODEL: v.model });
+      else if (v.key) env.API_KEY = v.key;
+      return { command: "npx", args: ["-y", "mcp-3d-printer-server"], env };
+    } },
+  { id: "outlook", title: "Outlook",
+    desc: { tr: "E-posta gönder (ekleriyle), gelen kutusu, takvim. Bilgisayardaki Outlook üzerinden.", en: "Send email (with attachments), inbox, calendar, through Outlook on this computer." },
+    needs: { tr: "Klasik Outlook masaüstü ve Python 3.12+ ile: pip install outlook-desktop-mcp", en: "Classic Outlook desktop and Python 3.12+ with: pip install outlook-desktop-mcp" },
+    fields: [], build: () => ({ command: "outlook-desktop-mcp" }) },
+];
+let preset = null;
+function renderPresets() {
+  const list = $("preset-list"); list.replaceChildren();
+  const local = state.local_mcp || {};
+  for (const p of PRESETS) {
+    const b = el("button", "preset" + (local[p.id] ? " added" : ""));
+    b.append(el("b", "", L(p.title) + (local[p.id] ? ` ✓ ${t("added_already")}` : "")), el("span", "", L(p.desc)));
+    b.addEventListener("click", () => openPreset(p));
+    list.appendChild(b);
+  }
+}
+function openPreset(p) {
+  preset = p;
+  $("p-title").textContent = L(p.title); $("p-desc").textContent = L(p.desc);
+  $("p-needs").textContent = t("needs") + L(p.needs); $("p-err").textContent = "";
+  const box = $("p-fields"); box.replaceChildren();
+  for (const f of p.fields) {
+    const lab = el("label"); lab.appendChild(el("span", "", L(f.label)));
+    let input;
+    if (f.options) { input = el("select"); for (const [v, txt] of f.options) { const o = el("option", "", L(txt)); o.value = v; input.appendChild(o); } }
+    else { input = el("input"); input.placeholder = f.placeholder || ""; input.value = f.value || ""; if (f.secret) input.type = "password"; }
+    input.id = "pf-" + f.id; lab.appendChild(input); box.appendChild(lab);
+  }
+  $("preset-dialog").showModal();
+}
+$("p-save").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const v = {};
+  for (const f of preset.fields) {
+    v[f.id] = $("pf-" + f.id).value.trim();
+    if (f.required && !v[f.id]) { $("p-err").textContent = `${L(f.label)}: ${t("required")}`; return; }
+  }
+  const all = { ...(state.local_mcp || {}) };
+  all[preset.id] = { require_approval: $("p-approval").checked, ...preset.build(v) };
+  try { await api("/api/local/mcp", "PUT", all); $("preset-dialog").close(); await refresh(); }
+  catch (err) { $("p-err").textContent = err.message; }
+});
+
 // add dialog
 $("btn-add").addEventListener("click", () => { $("add-form").reset(); $("f-err").textContent = ""; syncType(); $("add-dialog").showModal(); });
 $("f-type").addEventListener("change", syncType);
@@ -545,7 +673,7 @@ $("s-lang").addEventListener("change", async () => { lang = $("s-lang").value; a
 
 // -------------------------------------------------------------- refresh ---
 function renderAll() {
-  renderDiscovered(); renderMcp(); updateHeader();
+  renderDiscovered(); renderMcp(); renderPresets(); updateHeader();
   const r = state.robot;
   $("robot-info").textContent = r ? `${r.name} · ${r.host}:${r.port} · ${(state.local || {}).linked ? t("linked") : t("not_linked")} · ${((state.local || {}).tools || []).length} ${t("tools")}` : "";
   $("s-phone").checked = state.phone_approval !== false;

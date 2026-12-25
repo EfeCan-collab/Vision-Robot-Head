@@ -152,6 +152,22 @@ picker and cost. Pairing locks for an hour after 15 wrong codes. Turkish
 guide for phone + SolidWorks: [docs/telefon-ve-solidworks-tr.md](docs/telefon-ve-solidworks-tr.md).
 The old chat page is at `/classic?k=<app key>`.
 
+**Accounts.** The phone app has sign up / log in. Accounts live only on the
+robot (`~/.config/robothead/accounts.json`: scrypt password hashes and
+hashed session tokens). Signing up needs the code the robot says out loud;
+the first account is the owner, who can list and remove the others
+(`/api/account/users`, `/api/account/remove`). Wrong passwords are
+rate-limited. Note: everyone on one robot still shares one conversation.
+
+**Ready-made MCPs** (desktop app → MCPs): Claude Code (built in: the robot
+hands coding jobs to Claude Code in a projects folder and reports back),
+Files, SolidWorks, 3D printer (`mcp-3d-printer-server`: Bambu, OctoPrint,
+Klipper, Prusa…) and Outlook (`outlook-desktop-mcp`). Pictures that tools
+return (CAD screenshots, camera photos) show up in the chat.
+
+Replies are streamed, so text appears on the phone while Claude is still
+writing.
+
 In the desktop app, closing the window keeps it running in the background
 (open RobotHead again to bring it back, or use **Quit** in Settings), and
 the packaged app can start with Windows.
@@ -202,7 +218,8 @@ Automatic tests (no API key needed):
 ```bash
 python tests/test_sim_e2e.py      # robot tools through the agent loop
 python tests/test_brain_e2e.py    # brain + robot + laptop companion + voice, with a fake Claude API
-python tests/test_desktop_e2e.py  # desktop app: find, pair, API key, laptop MCP + approval, Claude Desktop
+python tests/test_desktop_e2e.py  # desktop app + phone: find, pair, accounts, laptop MCP + approvals, Claude Desktop
+python tests/test_claude_code.py  # built-in Claude Code MCP (Linux/macOS)
 ```
 
 ## Making a release

@@ -48,6 +48,8 @@
   .robot { align-self: flex-start; background: var(--robot); border-bottom-left-radius: 4px; }
   .tool { align-self: flex-start; font-size: 12.5px; color: var(--muted); font-family: ui-monospace, Menlo, monospace; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tool.bad { color: var(--bad); }
+  .shot { align-self: flex-start; max-width: min(85%, 420px); border-radius: 12px; border: 1px solid var(--line); cursor: zoom-in; }
+  .shot.big { max-width: 100%; cursor: zoom-out; }
   .notice { align-self: center; font-size: 13px; color: var(--muted); text-align: center; }
   .busy { align-self: flex-start; color: var(--muted); font-size: 14px; }
   .busy::after { content: "…"; animation: dots 1.2s infinite; }
@@ -72,6 +74,9 @@
   .kv { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 6px 0; border-top: 1px solid var(--line); }
   .kv:first-of-type { border-top: none; }
   .kv span:last-child { color: var(--muted); text-align: right; }
+  .tabs { display: flex; gap: 4px; background: var(--bg); padding: 4px; border-radius: 12px; }
+  .tabs button { flex: 1; border: none; background: none; color: var(--muted); }
+  .tabs button.active { background: var(--panel); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
   .install { font-size: 14px; background: var(--robot); border-radius: 10px; padding: 10px 12px; }
 </style>
 </head>
@@ -92,18 +97,25 @@
   <button class="primary" id="send-btn"></button>
 </form>
 
-<!-- pairing -->
+<!-- sign up / log in -->
 <div class="screen" id="pair" hidden>
   <div class="card">
-    <h2 data-t="pair_title"></h2>
-    <p class="hint" data-t="pair_hint"></p>
-    <div id="pair-step1" style="display:grid; gap:12px">
-      <button class="primary" id="pair-start" data-t="pair_start"></button>
+    <div class="tabs"><button id="tab-login" data-t="login"></button><button id="tab-signup" data-t="signup"></button></div>
+    <p class="hint" id="auth-hint"></p>
+    <label><span data-t="username"></span><input id="a-user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
+    <label><span data-t="password"></span><input id="a-pass" type="password" autocomplete="current-password"></label>
+    <div id="login-box" style="display:grid; gap:12px">
+      <button class="primary" id="a-login" data-t="login"></button>
     </div>
-    <div id="pair-step2" style="display:grid; gap:12px" hidden>
-      <p class="hint" data-t="pair_listen"></p>
-      <input id="pair-code" class="code" inputmode="numeric" maxlength="4" autocomplete="one-time-code">
-      <div class="row"><button class="primary" id="pair-finish" data-t="pair"></button><button id="pair-again" data-t="again"></button></div>
+    <div id="signup-box" style="display:grid; gap:12px" hidden>
+      <div id="pair-step1" style="display:grid; gap:12px">
+        <button class="primary" id="pair-start" data-t="pair_start"></button>
+      </div>
+      <div id="pair-step2" style="display:grid; gap:12px" hidden>
+        <p class="hint" data-t="pair_listen"></p>
+        <input id="pair-code" class="code" inputmode="numeric" maxlength="4" autocomplete="one-time-code">
+        <div class="row"><button class="primary" id="pair-finish" data-t="create"></button><button id="pair-again" data-t="again"></button></div>
+      </div>
     </div>
     <p class="err" id="pair-err"></p>
     <div class="install" id="install-tip" hidden></div>
@@ -121,7 +133,8 @@
     <div class="row"><button id="m-new" data-t="new_chat"></button></div>
     <label><span data-t="language"></span><select id="m-lang"><option value="tr">Türkçe</option><option value="en">English</option></select></label>
     <div class="install" id="install-tip2" hidden></div>
-    <div class="row"><button class="danger" id="m-forget" data-t="forget"></button></div>
+    <div class="kv" id="m-account-row" hidden><span data-t="account"></span><span id="m-account"></span></div>
+    <div class="row"><button id="m-password" data-t="change_password" hidden></button><button class="danger" id="m-forget" data-t="forget"></button></div>
   </div>
 </div>
 
@@ -144,6 +157,12 @@ const T = {
     install_ios: "Uygulama gibi kullanmak için: Safari'de Paylaş ⬆️ → \"Ana Ekrana Ekle\".",
     install_android: "Uygulama gibi kullanmak için: Chrome menüsü ⋮ → \"Ana ekrana ekle\".",
     confirm_forget: "Bu telefonun eşleştirmesi kaldırılsın mı?", saved: "Kaydedildi",
+    login: "Giriş yap", signup: "Kayıt ol", username: "Kullanıcı adı", password: "Şifre (en az 8 karakter)",
+    create: "Hesabı oluştur", account: "Hesap", logout: "Çıkış yap", change_password: "Şifre değiştir",
+    owner: "sahip", member: "üye", login_hint: "Robotta hesabın varsa giriş yap. Evden uzaktaysan Tailscale açık olmalı.",
+    signup_hint: "Kayıt için robotun yanında olmalısın: robot sesli bir kod söyleyecek.",
+    first_hint: "Bu robotta henüz hesap yok. İlk hesap robotun sahibi olur. Robotun yanında olmalısın: sesli bir kod söyleyecek.",
+    old_password: "Mevcut şifre", new_password: "Yeni şifre (en az 8 karakter)", confirm_logout: "Bu telefondan çıkış yapılsın mı?",
   },
   en: {
     send: "Send", placeholder: "Message the robot…", pair_title: "Pair with your robot",
@@ -162,6 +181,12 @@ const T = {
     install_ios: "To use it like an app: in Safari tap Share ⬆️ → \"Add to Home Screen\".",
     install_android: "To use it like an app: Chrome menu ⋮ → \"Add to Home screen\".",
     confirm_forget: "Unpair this phone?", saved: "Saved",
+    login: "Log in", signup: "Sign up", username: "Username", password: "Password (at least 8 characters)",
+    create: "Create account", account: "Account", logout: "Log out", change_password: "Change password",
+    owner: "owner", member: "member", login_hint: "Log in if you have an account on this robot. Away from home, Tailscale must be on.",
+    signup_hint: "To sign up you must be next to the robot: it will say a code out loud.",
+    first_hint: "This robot has no accounts yet. The first one becomes the owner. Stand next to the robot: it will say a code out loud.",
+    old_password: "Current password", new_password: "New password (at least 8 characters)", confirm_logout: "Log out on this phone?",
   },
 };
 const $ = (id) => document.getElementById(id);
@@ -172,6 +197,7 @@ function applyLang() {
   document.querySelectorAll("[data-t]").forEach((n) => { n.textContent = t(n.dataset.t); });
   $("send-btn").textContent = t("send"); $("text").placeholder = t("placeholder"); $("m-lang").value = lang;
   installTips(); updateHeader();
+  if (typeof updateAccount === "function" && $("m-account-row")) updateAccount();
 }
 
 // key: from ?k= (the link the robot prints) or from pairing; kept on this phone only
@@ -193,7 +219,22 @@ function add(node) {
 function short(o) { const s = JSON.stringify(o); return s.length > 90 ? s.slice(0, 87) + "…" : s; }
 function render(ev) {
   if (ev.type === "user") add(el("div", "msg user", (ev.voice ? "🎤 " : "") + ev.text));
-  else if (ev.type === "text") add(el("div", "msg robot", ev.text));
+  else if (ev.type === "text_delta") {
+    let n = document.getElementById("live-" + ev.id);
+    if (!n) { n = el("div", "msg robot", ""); n.id = "live-" + ev.id; add(n); }
+    n.textContent += ev.text;
+    if (log.scrollHeight - log.scrollTop - log.clientHeight < 120) log.scrollTop = log.scrollHeight;
+  }
+  else if (ev.type === "image") {
+    const img = el("img", "shot"); img.src = ev.src; img.alt = ev.name; img.loading = "lazy";
+    img.addEventListener("click", () => img.classList.toggle("big"));
+    add(img);
+  }
+  else if (ev.type === "text_cancel") { const n = document.getElementById("live-" + ev.id); if (n) n.remove(); }
+  else if (ev.type === "text") {
+    const n = ev.id && document.getElementById("live-" + ev.id);
+    if (n) { n.textContent = ev.text; n.removeAttribute("id"); } else add(el("div", "msg robot", ev.text));
+  }
   else if (ev.type === "tool_call") add(el("div", "tool", `→ ${ev.name} ${short(ev.args)}`));
   else if (ev.type === "tool_result") add(el("div", "tool" + (ev.ok ? "" : " bad"), `  ${ev.ok ? "✓" : "✗"} ${ev.name}: ${ev.summary}`));
   else if (ev.type === "notice") add(el("div", "notice", ev.text));
@@ -283,29 +324,70 @@ async function api(path, method = "GET", body) {
   return data;
 }
 
-// ---------------------------------------------------------------- pairing --
-let pairId = null;
-function showPair() {
-  $("pair").hidden = false; $("pair-step1").hidden = false; $("pair-step2").hidden = true; $("pair-err").textContent = "";
+// --------------------------------------------------------- sign up / log in --
+let pairId = null, authMode = "login", me = null;
+const deviceName = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "phone";
+async function showPair() {
+  $("pair").hidden = false; $("pair-err").textContent = "";
+  let has = true;
+  try { has = (await (await fetch("/api/account/status")).json()).has_accounts; } catch (e) {}
+  setAuthMode(has ? authMode : "signup", !has);
 }
+function setAuthMode(mode, first) {
+  authMode = mode;
+  $("tab-login").className = mode === "login" ? "active" : ""; $("tab-signup").className = mode === "signup" ? "active" : "";
+  $("tab-login").hidden = !!first;
+  $("login-box").hidden = mode !== "login"; $("signup-box").hidden = mode !== "signup";
+  $("pair-step1").hidden = false; $("pair-step2").hidden = true; $("pair-err").textContent = "";
+  $("a-pass").autocomplete = mode === "login" ? "current-password" : "new-password";
+  $("auth-hint").textContent = first ? t("first_hint") : t(mode + "_hint");
+}
+$("tab-login").addEventListener("click", () => setAuthMode("login"));
+$("tab-signup").addEventListener("click", () => setAuthMode("signup"));
+function signedIn(r) {
+  KEY = r.token; localStorage.setItem("rh_key", KEY); me = { username: r.username, role: r.role };
+  $("a-pass").value = ""; $("pair").hidden = true; updateAccount(); connect();
+}
+$("a-login").addEventListener("click", async () => {
+  $("pair-err").textContent = "";
+  try { signedIn(await api("/api/account/login", "POST", { username: $("a-user").value, password: $("a-pass").value, device: deviceName })); }
+  catch (e) { $("pair-err").textContent = e.message; }
+});
+$("a-pass").addEventListener("keydown", (e) => { if (e.key === "Enter" && authMode === "login") $("a-login").click(); });
 $("pair-start").addEventListener("click", startPair);
 $("pair-again").addEventListener("click", startPair);
 async function startPair() {
   $("pair-err").textContent = "";
+  if ($("a-user").value.trim().length < 2) { $("pair-err").textContent = t("username"); $("a-user").focus(); return; }
+  if ($("a-pass").value.length < 8) { $("pair-err").textContent = t("password"); $("a-pass").focus(); return; }
   try {
-    const device = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "phone";
-    pairId = (await api("/api/pair/start", "POST", { device })).pair_id;
+    pairId = (await api("/api/pair/start", "POST", { device: deviceName })).pair_id;
     $("pair-step1").hidden = true; $("pair-step2").hidden = false; $("pair-code").value = ""; $("pair-code").focus();
   } catch (e) { $("pair-err").textContent = e.message; }
 }
 $("pair-finish").addEventListener("click", async () => {
   $("pair-err").textContent = "";
   try {
-    const r = await api("/api/pair/finish", "POST", { pair_id: pairId, code: $("pair-code").value.trim() });
-    KEY = r.key; localStorage.setItem("rh_key", KEY); $("pair").hidden = true; connect();
+    signedIn(await api("/api/account/signup", "POST", { pair_id: pairId, code: $("pair-code").value.trim(),
+      username: $("a-user").value, password: $("a-pass").value, device: deviceName }));
   } catch (e) { $("pair-err").textContent = e.message === "wrong code" ? t("wrong") : e.message; }
 });
 $("pair-code").addEventListener("input", () => { if ($("pair-code").value.trim().length === 4) $("pair-finish").click(); });
+
+async function loadMe() {
+  try { me = await api("/api/account/me"); } catch (e) { me = null; }
+  updateAccount();
+}
+function updateAccount() {
+  $("m-account-row").hidden = !me; $("m-password").hidden = !me;
+  if (me) $("m-account").textContent = `${me.username} (${t(me.role)})`;
+  $("m-forget").textContent = me ? t("logout") : t("forget");
+}
+$("m-password").addEventListener("click", async () => {
+  const old = prompt(t("old_password")); if (old === null) return;
+  const nw = prompt(t("new_password")); if (nw === null) return;
+  try { await api("/api/account/password", "POST", { old, new: nw }); alert(t("saved")); } catch (e) { alert(e.message); }
+});
 
 // ------------------------------------------------------------------- menu --
 $("btn-menu").addEventListener("click", () => { $("menu").hidden = false; });
@@ -318,8 +400,9 @@ $("m-model").addEventListener("change", async () => {
     await api("/api/config", "PUT", { ...cur, model: $("m-model").value });
   } catch (e) { alert(e.message); }
 });
-$("m-forget").addEventListener("click", () => {
-  if (!confirm(t("confirm_forget"))) return;
+$("m-forget").addEventListener("click", async () => {
+  if (!confirm(me ? t("confirm_logout") : t("confirm_forget"))) return;
+  if (me) { try { await api("/api/account/logout", "POST", {}); } catch (e) {} me = null; updateAccount(); }
   localStorage.removeItem("rh_key"); KEY = ""; if (ws) { ws.onclose = null; ws.close(); ws = null; }
   $("menu").hidden = true; log.replaceChildren(); showPair();
 });
@@ -333,6 +416,7 @@ function installTips() {
 fetch("/api/info").then((r) => r.json()).then((i) => { status.name = i.name; updateHeader(); }).catch(() => {});
 applyLang();
 connect();
+if (KEY) loadMe();
 </script>
 </body>
 </html>

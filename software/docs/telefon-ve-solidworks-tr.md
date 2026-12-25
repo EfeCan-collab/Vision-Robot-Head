@@ -13,12 +13,18 @@ telefon (web app) ──Tailscale/Wi-Fi──► robot (Pi, beyin) ──► evd
 1. Telefon robotla aynı Wi-Fi'dayken Safari'de (Android'de Chrome'da)
    `http://robothead.local:8790` adresini aç. Açılmazsa Pi'nin IP adresini
    kullan, örneğin `http://192.168.1.40:8790`.
-2. **Kod iste**'ye bas. Robot 4 haneli bir kodu sesli söyler, o kodu yaz.
+2. **Kayıt ol**: kullanıcı adı ve şifre seç, **Kod iste**'ye bas. Robot 4
+   haneli bir kodu sesli söyler, o kodu yaz. İlk hesap robotun sahibi olur.
+   Başka bir telefondan sadece **Giriş yap** yeterli (kod gerekmez).
 3. iPhone'da Paylaş ⬆️ → **Ana Ekrana Ekle**'ye bas. Artık uygulama gibi
    açılır. Anahtar sadece telefonunda saklanır.
 
 Uygulamada sohbet var. Menüde (⋯) bağlı bilgisayarlar, model seçimi, maliyet
 ve yeni sohbet var.
+
+Hesaplar sadece robotta saklanır (şifreler karma olarak). Robotun cevabı
+yazılırken telefonda kelime kelime görünür. Bilgisayardan gelen görseller
+(ör. SolidWorks ekran görüntüsü) sohbette çıkar, dokununca büyür.
 
 ## 2. Evden uzaktayken: Tailscale (ücretsiz)
 
@@ -74,7 +80,21 @@ Sonra RobotHead uygulamasında **MCP'ler → + MCP ekle** ile şunları gir:
 SolidWorks açık olmalı. MCP satırında "connected, N tools" yazınca hazır.
 Telefonda menüde bilgisayarının yanında araç sayısı görünür.
 
-## 5. İpuçları
+## 5. Diğer hazır MCP'ler
+
+Masaüstü uygulamasında **MCP'ler → Hazır MCP'ler** kısmında tek tıkla:
+
+* **Claude Code:** "Robot, Claude Code'a sitemde karanlık mod ekletsene"
+  dersin. Robot işi bilgisayarındaki Claude Code'a verir, iş bitince sonucu
+  söyler. Claude Code kurulu ve giriş yapılmış olmalı. Sadece seçtiğin
+  projeler klasöründe çalışır.
+* **3D yazıcı:** Bambu Lab, OctoPrint, Klipper, Prusa, Creality… Durum sor,
+  dosya gönder, baskı başlat. Node.js 24 gerekir.
+* **Outlook:** ekli e-posta gönder, gelen kutusu, takvim. Klasik Outlook ve
+  `pip install outlook-desktop-mcp` gerekir.
+* **Dosyalar:** seçtiğin klasördeki dosyalar.
+
+## 6. İpuçları
 
 * **Model:** Haiku en ucuzu ama çok adımlı CAD işlerinde zorlanabilir.
   Çizim işleri için menüden **Sonnet 5.5**'e geç, iş bitince Haiku'ya dön.

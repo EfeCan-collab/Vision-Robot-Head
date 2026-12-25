@@ -245,6 +245,7 @@ class DesktopApp:
             "log": self.events.log[-20:],
             "lang": self.state.get("lang"),
             "computer_name": clean_name(socket.gethostname()),
+            "builtin": {"claude_code": list(builtin_command("claude_code"))},
             "phone_approval": self.state.get("phone_approval", True),
             "background": self.state.get("background", True),
             "has_window": self.window is not None,

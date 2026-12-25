@@ -81,8 +81,10 @@ class Agent:
             # retry on a substitute model if a safety classifier declines
             extra = {"betas": [FALLBACK_BETA], "fallbacks": "default"}
 
+        delta = getattr(self.ui, "text_delta", None)
         for _ in range(self.cfg.max_steps):
-            response = await self.client.beta.messages.create(
+            # Streamed, so the words show up on the phone while Claude is still writing.
+            async with self.client.beta.messages.stream(
                 model=self.cfg.model,
                 max_tokens=self.cfg.max_tokens,
                 system=self.system,
@@ -92,12 +94,19 @@ class Agent:
                 output_config={"effort": self.cfg.effort},
                 cache_control={"type": "ephemeral"},  # caches tools + system + history between calls
                 **extra,
-            )
+            ) as stream:
+                if delta:
+                    async for event in stream:
+                        if event.type == "text":
+                            delta(event.text)
+                response = await stream.get_final_message()
             self._count(response)
 
             if response.stop_reason == "refusal":
                 # Drop the declined turn so the conversation stays usable.
                 del self.messages[turn_start:]
+                if hasattr(self.ui, "text_cancel"):
+                    self.ui.text_cancel()
                 self.ui.notice("Claude declined this request. Try rephrasing it.")
                 return
 
@@ -147,6 +156,12 @@ class Agent:
             return _error(block.id, f"Tool failed: {e!r}")
 
         self.ui.tool_result(block.name, True, _summary(content))
+        show = getattr(self.ui, "tool_image", None)
+        if show and isinstance(content, list):  # e.g. a SolidWorks screenshot or a camera photo
+            for b in content:
+                src = b.get("source") if isinstance(b, dict) and b.get("type") == "image" else None
+                if src and src.get("type") == "base64":
+                    show(block.name, src.get("media_type", "image/png"), src.get("data", ""))
         return {"type": "tool_result", "tool_use_id": block.id, "content": content}
 
 
