@@ -15,6 +15,7 @@ dependencies = [
     "starlette>=0.40",
     "websockets>=14",
     "zeroconf>=0.130",
+    "segno>=1.5",  # QR code of the phone link
     "pywebview>=5; sys_platform == 'win32' or sys_platform == 'darwin'",
 ]
 
