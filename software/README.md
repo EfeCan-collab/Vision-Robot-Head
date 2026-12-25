@@ -172,6 +172,13 @@ In the desktop app, closing the window keeps it running in the background
 (open RobotHead again to bring it back, or use **Quit** in Settings), and
 the packaged app can start with Windows.
 
+**Away from home: Cloudflare relay (free).** Deploy `relay/` once
+(`npx wrangler login && npx wrangler deploy`, see [relay/README.md](../relay/README.md)),
+then set `"relay": {"url": "https://robothead-relay.<you>.workers.dev"}` in
+config.json or in the desktop app. The robot keeps one outgoing connection
+to the relay and phones use `https://…workers.dev/r/<robot id>/` from
+anywhere. Accounts, the API key and the chat stay on the robot.
+
 **Away from home?** Install [Tailscale](https://tailscale.com) (free) on the
 Pi (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`)
 and on your laptop or phone. Then use the Pi's Tailscale name instead of
@@ -220,6 +227,7 @@ python tests/test_sim_e2e.py      # robot tools through the agent loop
 python tests/test_brain_e2e.py    # brain + robot + laptop companion + voice, with a fake Claude API
 python tests/test_desktop_e2e.py  # desktop app + phone: find, pair, accounts, laptop MCP + approvals, Claude Desktop
 python tests/test_claude_code.py  # built-in Claude Code MCP (Linux/macOS)
+python tests/test_relay_e2e.py    # phone -> Cloudflare relay (wrangler dev) -> robot; needs `npm install` in relay/
 ```
 
 ## Making a release

@@ -316,6 +316,25 @@ class DesktopApp:
             return JSONResponse({"error": "The robot no longer accepts this computer. Pair again."}, status_code=403)
         return Response(r.content, status_code=r.status_code, media_type="application/json")
 
+    async def robot_relay(self, req: Request):
+        """Remote access status from the robot, plus a QR code of the phone link."""
+        if not self.ok(req):
+            return Response(status_code=403)
+        robot = self.state.get("robot")
+        if not robot:
+            return JSONResponse({"error": "not paired"}, status_code=400)
+        try:
+            async with httpx2.AsyncClient(timeout=10, headers={"X-App-Key": robot["key"]}) as c:
+                r = await c.get(f"{self.robot_base()}/api/relay")
+        except Exception as e:
+            return JSONResponse({"error": f"Can't reach the robot ({e.__class__.__name__})."}, status_code=502)
+        if r.status_code != 200:
+            return JSONResponse({"error": f"robot answered {r.status_code}"}, status_code=502)
+        data = r.json()
+        if data.get("link"):
+            data["qr_svg"] = qr_svg(data["link"])
+        return JSONResponse(data)
+
     async def local_mcp(self, req: Request):
         """Replaces this computer's MCP server list ({"name": {...}, ...})."""
         if not self.ok(req):
@@ -434,6 +453,7 @@ class DesktopApp:
             Route("/api/pair/finish", self.pair_finish, methods=["POST"]),
             Route("/api/forget", self.forget, methods=["POST"]),
             Route("/api/robot/config", self.robot_config, methods=["GET", "PUT"]),
+            Route("/api/robot/relay", self.robot_relay, methods=["GET"]),
             Route("/api/local/mcp", self.local_mcp, methods=["PUT"]),
             Route("/api/local/import-claude-desktop", self.import_claude_desktop, methods=["POST"]),
             Route("/api/claude-desktop/connect", self.connect_claude_desktop, methods=["POST"]),
@@ -493,6 +513,19 @@ def show_running_instance() -> bool:
         return r.status_code == 200
     except Exception:
         return False
+
+
+def qr_svg(text: str) -> str | None:
+    """An SVG QR code, so the phone can open the link with its camera."""
+    try:
+        import io
+
+        import segno
+    except ImportError:
+        return None
+    buf = io.BytesIO()
+    segno.make(text, error="m").save(buf, kind="svg", scale=6, border=2, dark="#1d1d1f", light="#ffffff")
+    return buf.getvalue().decode("utf-8")
 
 
 def _free_port() -> int:

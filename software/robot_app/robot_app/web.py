@@ -34,6 +34,7 @@ from .agent import MODELS, Agent
 from .brain_extras import Announcer, Pairing, proxy_robot_mcp
 from .companion_link import CompanionConnection, attach, detach
 from .config import load_config, read_raw, write_raw
+from .relay import RelayClient, phone_link, relay_identity
 from .mcp_hub import McpHub
 
 log = logging.getLogger(__name__)
@@ -316,10 +317,10 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
     async def manifest(req: Request):
         return JSONResponse({
             "name": robot_name if robot_name != socket.gethostname() else "Robot Head",
-            "short_name": "Robot", "start_url": "/", "display": "standalone",
+            "short_name": "Robot", "start_url": "./", "scope": "./", "display": "standalone",
             "background_color": "#f6f5f2", "theme_color": "#2f6fde",
-            "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
-                      {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}],
+            "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
+                      {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"}],
         }, media_type="application/manifest+json")
 
     async def icon(req: Request):
@@ -350,6 +351,7 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
                 _set(new, path, _get(old, path))
         write_raw(config_path, new)
         await session.queue.put(("reload", None))
+        restart_relay()
         return JSONResponse({"ok": True})
 
     async def ws_endpoint(ws: WebSocket):
@@ -452,12 +454,42 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
 
     announcer = Announcer(robot_name, port)
 
+    relay = {"url": "", "client": None, "task": None}
+
+    def restart_relay() -> None:
+        """(Re)connects to the Cloudflare relay set in config.json ("relay": {"url": ...})."""
+        url = str((read_raw(config_path).get("relay") or {}).get("url") or "").strip() if config_path.exists() else ""
+        if local_only or (url == relay["url"] and relay["task"]):
+            return
+        if relay["task"]:
+            relay["task"].cancel()
+        relay.update(url=url, client=None, task=None)
+        if url:
+            ident = relay_identity(config_path.parent)
+            relay["client"] = RelayClient(url, ident["robot_id"], ident["secret"], port)
+            relay["task"] = asyncio.create_task(relay["client"].run_forever())
+            log.warning("phone link (from anywhere): %s", phone_link(url, ident["robot_id"]))
+
+    async def relay_status(req: Request):
+        """Where phones reach this robot from outside (only for signed-in devices)."""
+        if not authorized(req):
+            return Response(status_code=403)
+        client = relay["client"]
+        if client is None:
+            return JSONResponse({"enabled": False})
+        ident = relay_identity(config_path.parent)
+        return JSONResponse({"enabled": True, "connected": client.connected, "error": client.error,
+                             "link": phone_link(relay["url"], ident["robot_id"])})
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
         task = asyncio.create_task(session.run())
         if announce and not local_only:
             await announcer.start()
+        restart_relay()
         yield
+        if relay["task"]:
+            relay["task"].cancel()
         await announcer.stop()
         await session.queue.put(("stop", None))
         try:
@@ -475,6 +507,7 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
             Route("/api/config", put_config, methods=["PUT"]),
             Route("/api/utterance", utterance, methods=["POST"]),
             Route("/api/info", info, methods=["GET"]),
+            Route("/api/relay", relay_status, methods=["GET"]),
             Route("/api/pair/start", pairing.start, methods=["POST"]),
             Route("/api/pair/finish", pairing.finish, methods=["POST"]),
             Route("/api/account/status", accounts.status, methods=["GET"]),
