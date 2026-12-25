@@ -33,6 +33,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .accounts import Accounts
 from .agent import MODELS, Agent
+from .assets import asset
 from .assistant import Assistant, RobotUnreachable
 from .assistant_api import assistant_routes
 from .brain_extras import Announcer, Pairing, proxy_robot_mcp
@@ -65,8 +66,6 @@ def _set(d: dict, path: tuple, value) -> None:
 
 
 MAX_IMAGES_IN_HISTORY = 6
-ASSETS = {"head.webp": "image/webp", "robot.webp": "image/webp",
-          "onest-latin.woff2": "font/woff2", "onest-latin-ext.woff2": "font/woff2"}
 
 
 class WebUI:
@@ -406,14 +405,6 @@ def build_app(config_path: Path, key: str, local_only: bool = False, port: int =
             return Response(status_code=404)
         data = resources.files("robot_app").joinpath(f"web/icon-{size}.png").read_bytes()
         return Response(data, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
-
-    async def asset(req: Request):
-        """Pictures and fonts of the phone app; nothing private."""
-        kind = ASSETS.get(req.path_params["name"])
-        if kind is None:
-            return Response(status_code=404)
-        data = resources.files("robot_app").joinpath(f"web/{req.path_params['name']}").read_bytes()
-        return Response(data, media_type=kind, headers={"Cache-Control": "max-age=86400"})
 
     async def get_config(req: Request):
         if not authorized(req):

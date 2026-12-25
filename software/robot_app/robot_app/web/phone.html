@@ -8,13 +8,13 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Robot">
 <meta name="theme-color" content="#1f3a93">
-<link rel="manifest" href="/manifest.webmanifest">
-<link rel="apple-touch-icon" href="/icon-180.png">
-<link rel="icon" href="/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
 <title>Robot</title>
 <style>
-  @font-face { font-family: Onest; src: url(/assets/onest-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
-  @font-face { font-family: Onest; src: url(/assets/onest-latin-ext.woff2) format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+100-2AF, U+1E00-1EFF; }
+  @font-face { font-family: Onest; src: url(assets/onest-latin.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: Onest; src: url(assets/onest-latin-ext.woff2) format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+100-2AF, U+1E00-1EFF; }
   /* The colours come from the robot's CAD model: shell, eyes, jaw, neck and steel. */
   :root {
     color-scheme: light dark;
@@ -203,12 +203,12 @@
 
 <main class="view" id="v-home">
   <div class="hero">
-    <img src="/assets/head.webp" alt="">
+    <img src="assets/head.webp" alt="">
     <div class="say"><p class="pc-sub"></p><h1 id="hello"></h1><button class="cam"></button></div>
     <form id="home-send"><input id="home-text" autocomplete="off" enterkeyhint="send" data-ph="ask_me" data-al="ask_me"><button class="primary round" data-al="send"><svg><use href="#i-send"/></svg></button></form>
   </div>
   <div class="scroll">
-    <div class="cards" id="home-cards"></div>
+    <div class="cards all-cards" id="home-cards"></div>
     <button class="go" id="need-key" hidden><span class="grow"><b data-t="need_key"></b><span class="last" data-t="need_key_sub"></span></span><svg><use href="#i-next"/></svg></button>
     <button class="go" id="resume" hidden><span class="grow"><b data-t="resume"></b><span class="last" id="last"></span></span><svg><use href="#i-next"/></svg></button>
     <h2 data-t="on_pc_title"></h2>
@@ -225,7 +225,7 @@
     <button class="round" id="chat-new" data-al="new_chat"><svg><use href="#i-plus"/></svg></button>
   </header>
   <div class="scroll" id="log" aria-live="polite"></div>
-  <div class="cards" id="approvals"></div>
+  <div class="cards all-cards" id="approvals"></div>
   <form id="send"><input id="text" autocomplete="off" enterkeyhint="send" data-ph="ask_me" data-al="ask_me"><button class="primary round" data-al="send"><svg><use href="#i-send"/></svg></button></form>
 </main>
 
@@ -249,14 +249,14 @@
 <main class="view" id="v-health" hidden>
   <div class="scroll" style="padding: 0; gap: 0">
     <div class="title" style="display: block"><h1 id="h-title"></h1><p class="hint" id="h-sub"></p></div>
-    <div class="model"><div id="model"><img src="/assets/robot.webp" alt=""></div></div>
+    <div class="model"><div id="model"><img src="assets/robot.webp" alt=""></div></div>
     <div class="stack" style="padding: 16px 20px 24px" id="part"></div>
   </div>
 </main>
 
 <main class="view" id="v-settings" hidden>
   <div class="scroll" style="padding: 0">
-    <div class="face"><h1 class="robot-name">Vision</h1><p id="face-say"></p><img src="/assets/head.webp" alt=""></div>
+    <div class="face"><h1 class="robot-name">Vision</h1><p id="face-say"></p><img src="assets/head.webp" alt=""></div>
     <div class="stack" style="padding: 0 20px 28px; gap: 24px">
       <section class="panel"><div class="row"><div class="grow"><h2 data-t="camera"></h2><p class="hint" id="cam-text"></p></div><button class="cam" style="flex: none"></button></div>
         <label><span data-t="look_around"></span><select id="s-look"></select></label></section>
@@ -285,7 +285,7 @@
 <nav id="nav"></nav>
 
 <div id="pair" hidden>
-  <div class="pic"><img src="/assets/head.webp" alt=""></div>
+  <div class="pic"><img src="assets/head.webp" alt=""></div>
   <div class="stack">
     <div><h1 id="auth-title"></h1><p class="hint" id="auth-hint" style="margin-top: 8px"></p></div>
     <label><span data-t="username"></span><input id="a-user" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
@@ -438,17 +438,14 @@ function dialog(title, text, fields = [], ok = t("save")) {
   }, { once: true }));
 }
 
-// key: from ?k= (the link the robot prints) or from signing in; kept on this phone only
-const url = new URL(location.href);
-if (url.searchParams.get("k")) {
-  localStorage.setItem("rh_key", url.searchParams.get("k"));
-  url.searchParams.delete("k"); history.replaceState(null, "", url.pathname + url.search + url.hash);
-}
-let KEY = localStorage.getItem("rh_key") || "";
+// away from home the page is opened through the relay, as https://relay/r/<robot id>/
+let BASE = (location.pathname.match(/^\/r\/[a-z0-9]+/) || [""])[0];
+const STORED_KEY = "rh_key" + BASE;  // one relay address can serve several robots
+let KEY = "";
 let ws = null, status = { online: false }, profile = null, me = null;
 
-async function api(path, method = "GET", body) {
-  const r = await fetch(path, { method, headers: { "Content-Type": "application/json", "X-App-Key": KEY },
+async function api(path, method = "GET", body, base = BASE) {
+  const r = await fetch(base + path, { method, headers: { "Content-Type": "application/json", "X-App-Key": KEY },
                                 body: body === undefined ? undefined : JSON.stringify(body) });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error(data.error || `HTTP ${r.status}`); e.status = r.status; throw e; }
@@ -465,7 +462,7 @@ for (const [v, i] of Object.entries(VIEWS)) {
 }
 function go(v) { if (location.hash.slice(1) === v) show(); else location.hash = v; }
 function show() {
-  const v = location.hash.slice(1); view = ["home", "chat", ...Object.keys(LOAD)].includes(v) ? v : "home";
+  const v = location.hash.slice(1); view = document.body.dataset.view = ["home", "chat", ...Object.keys(LOAD)].includes(v) ? v : "home";
   for (const m of all("main.view")) m.hidden = m.id !== "v-" + view;
   for (const b of $("nav").children) { if (b.dataset.v === (view === "home" ? "chat" : view)) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); }
   if (view === "chat") log.scrollTop = log.scrollHeight;
@@ -542,7 +539,8 @@ $("chat-new").addEventListener("click", async () => {
 });
 
 // ------------------------------------------------ questions from the robot --
-const asks = new Map();  // approval cards for tools, by id
+const asks = new Map();  // approval cards for tools, by id; `sock` is set when another connection asked
+let askedElsewhere = () => false;  // the desktop app shows its own computer's questions itself
 function askCard(ev) {
   const card = el("div", "ask"), row = el("div", "row"), pc = ev.computer || (ev.server.startsWith("laptop:") ? ev.server.slice(7) : "");
   const more = el("details", "", el("summary", "", t("details")), el("pre", "", JSON.stringify(ev.args, null, 1)));
@@ -550,8 +548,9 @@ function askCard(ev) {
   card.append(el("div", "", el("b", "", t("wants", pretty(ev.name))), el("p", "", pc ? t("on_pc", pc) : t("on_server", ev.server))), more, row);
   for (const [k, a] of [["allow", "yes"], ["deny", "no"], ["always", "always"]])
     row.append(btn(t(k), a === "yes" ? "primary" : "", () => {
-      if (!ws || ws.readyState !== 1) { toast(t("offline")); return; }
-      ws.send(JSON.stringify({ type: "approve", id: ev.id, answer: a })); asks.delete(ev.id); cards();
+      const sock = ev.sock || ws;
+      if (!sock || sock.readyState !== 1) { toast(t("offline")); return; }
+      sock.send(JSON.stringify({ type: "approve", id: ev.id, answer: a })); asks.delete(ev.id); cards();
     }));
   return card;
 }
@@ -569,7 +568,7 @@ function pendingCard(p) {
 }
 function cards() {
   const pending = status.pending || [], make = () => [...[...asks.values()].map(askCard), ...pending.map(pendingCard)];
-  $("home-cards").replaceChildren(...make()); $("approvals").replaceChildren(...make());
+  for (const box of all(".all-cards")) box.replaceChildren(...make());
   $("note-cards").replaceChildren(...pending.filter((p) => p.kind.startsWith("calendar")).map(pendingCard));
   navDot("chat", asks.size + pending.length > 0);
 }
@@ -608,25 +607,28 @@ async function toggleCamera() {
 }
 for (const b of all(".cam")) b.addEventListener("click", toggleCamera);
 
+function wsUrl() { return KEY && `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${BASE}/ws?k=${encodeURIComponent(KEY)}`; }
+function rejected() { localStorage.removeItem(STORED_KEY); KEY = ""; showPair(); $("pair-err").textContent = t("rejected"); }
 function connect() {
-  if (!KEY) { showPair(); return; }
+  if (!wsUrl()) { showPair(); return; }
   if (ws && ws.readyState <= 1) return;
-  const sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?k=${encodeURIComponent(KEY)}`);
+  const sock = new WebSocket(wsUrl());
   ws = sock;
   sock.onopen = () => { status.online = true; updateHeader(); loadProfile(); loadHealth(); };
   sock.onmessage = (m) => {
     const ev = JSON.parse(m.data);
     if (ev.type === "history") { clearLog(); ev.events.forEach(render); running.length = 0; log.scrollTop = log.scrollHeight; updateHeader(); }
     else if (ev.type === "status") { const before = JSON.stringify(status.pending); Object.assign(status, ev); updateHeader(); if (JSON.stringify(status.pending) !== before) cards(); }
-    else if (ev.type === "approve") { if (!asks.has(ev.id)) { asks.set(ev.id, ev); cards(); if (navigator.vibrate) navigator.vibrate(80); } }
+    else if (ev.type === "approve") { if (!asks.has(ev.id) && !askedElsewhere(ev)) { asks.set(ev.id, ev); cards(); if (navigator.vibrate) navigator.vibrate(80); } }
     else if (ev.type === "approved") { asks.delete(ev.id); cards(); }
     else if (ev.type === "cleared") { clearLog(); homeCards(); }
     else { render(ev); homeCards(); }
   };
   sock.onclose = (e) => {
-    status.online = false; asks.clear();  // they come back on reconnect if still open
+    status.online = false;
+    for (const [id, ev] of asks) if (!ev.sock) asks.delete(id);  // they come back on reconnect if still open
     updateHeader(); cards();
-    if (e.code === 4403) { localStorage.removeItem("rh_key"); KEY = ""; showPair(); $("pair-err").textContent = t("rejected"); return; }
+    if (e.code === 4403) { rejected(); return; }
     setTimeout(() => { if (ws === sock && document.visibilityState === "visible") { ws = null; connect(); } }, 2500);
   };
 }
@@ -818,19 +820,19 @@ let pairId = null, authMode = "login", noAccounts = false;
 const deviceName = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "phone";
 async function showPair() {
   $("pair").hidden = false; let has = true;
-  try { has = (await (await fetch("/api/account/status")).json()).has_accounts; } catch (e) {}
+  try { has = (await (await fetch(BASE + "/api/account/status")).json()).has_accounts; } catch (e) {}
   noAccounts = !has; setAuthMode(has ? authMode : "signup");
 }
 function setAuthMode(mode) {
   authMode = mode; const login = mode === "login";
-  $("auth-title").textContent = t(mode); $("auth-hint").textContent = t(noAccounts ? "first_hint" : mode + "_hint");
+  $("auth-title").textContent = t(mode); $("auth-hint").textContent = noAccounts ? t("first_hint") : login && BASE ? "" : t(mode + "_hint");
   $("a-login").hidden = !login; $("pair-start").hidden = login; $("pair-step2").hidden = true;
   $("auth-switch").hidden = noAccounts; $("auth-switch").textContent = t(login ? "to_signup" : "to_login");
   $("a-pass").autocomplete = login ? "current-password" : "new-password";
 }
 $("auth-switch").addEventListener("click", () => { $("pair-err").textContent = ""; setAuthMode(authMode === "login" ? "signup" : "login"); });
 function signedIn(r) {
-  KEY = r.token; localStorage.setItem("rh_key", KEY); me = { username: r.username, role: r.role };
+  KEY = r.token; localStorage.setItem(STORED_KEY, KEY); me = { username: r.username, role: r.role };
   $("a-pass").value = ""; $("pair").hidden = true; updateAccount(); connect(); go("home");
 }
 async function login() {
@@ -874,7 +876,7 @@ $("m-forget").addEventListener("click", async () => {
   if (!await dialog(t(me ? "confirm_logout" : "confirm_forget"), "", [], t(me ? "logout" : "forget"))) return;
   if (me) { try { await api("/api/account/logout", "POST", {}); } catch (e) {} me = null; }
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
-  localStorage.removeItem("rh_key"); location.hash = ""; location.reload();  // nothing of the owner's stays in the page
+  localStorage.removeItem(STORED_KEY); location.hash = ""; location.reload();  // nothing of the owner's stays in the page
 });
 
 // ---------------------------------------------------------------- language --
@@ -892,8 +894,19 @@ function applyLang() {
   for (const n of all(".install")) n.textContent = standalone ? "" : deviceName === "iPhone" ? t("install_ios") : deviceName === "Android" ? t("install_android") : "";
   updateHeader(); updateAccount(); drawProfile(); drawHealth(); cards();
 }
-applyLang(); show(); connect();
-if (KEY) api("/api/account/me").then((m) => { me = m; updateAccount(); }).catch(() => {});
+function start() {
+  // key: from ?k= (the link the robot prints) or from signing in; kept on this phone only
+  const url = new URL(location.href);
+  if (url.searchParams.get("k")) {
+    localStorage.setItem(STORED_KEY, url.searchParams.get("k"));
+    url.searchParams.delete("k"); history.replaceState(null, "", url.pathname + url.search + url.hash);
+  }
+  KEY = localStorage.getItem(STORED_KEY) || "";
+  applyLang(); show(); connect();
+  if (KEY) api("/api/account/me").then((m) => { me = m; updateAccount(); }).catch(() => {});
+}
 </script>
+<!-- The desktop app serves this same page with desktop.html in place of the next line. -->
+<script>start();</script>
 </body>
 </html>

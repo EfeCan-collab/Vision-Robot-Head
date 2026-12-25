@@ -27,6 +27,7 @@ import threading
 import time
 from importlib import resources
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx2
 import uvicorn
@@ -36,6 +37,7 @@ from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
+from .assets import asset
 from .brain_extras import SERVICE_TYPE
 from .companion import Companion, claude_desktop_config, clean_name, load_servers
 from .config import builtin_command, read_raw, user_config_dir, write_raw
@@ -196,6 +198,20 @@ class Runner:
 
 
 # ------------------------------------------------------------------- app ---
+# parts of the brain's API the window may call (accounts and pairing stay out)
+ROBOT_API = {"config", "profile", "voices", "camera", "notes", "calendar", "memories", "tvs", "health"}
+START = "<script>start();</script>"
+
+
+def app_page() -> str:
+    """The phone app's page plus the parts only a computer has (desktop.html)."""
+    web = resources.files("robot_app").joinpath("web")
+    page = web.joinpath("phone.html").read_text(encoding="utf-8")
+    if START not in page:
+        raise RuntimeError("phone.html has no start line for the desktop app to replace")
+    return page.replace(START, web.joinpath("desktop.html").read_text(encoding="utf-8"))
+
+
 class DesktopApp:
     def __init__(self, local_key: str):
         self.local_key = local_key
@@ -225,7 +241,7 @@ class DesktopApp:
     async def index(self, req: Request):
         if not self.ok(req):
             return Response("Open Robot Head from its own window.", status_code=403)
-        return HTMLResponse(resources.files("robot_app").joinpath("web/desktop.html").read_text(encoding="utf-8"))
+        return HTMLResponse(app_page())
 
     async def get_state(self, req: Request):
         if not self.ok(req):
@@ -298,18 +314,27 @@ class DesktopApp:
 
     async def robot_config(self, req: Request):
         """Reads/writes the brain's settings (API key, model, robot-side MCP servers)."""
+        return await self.to_robot(req, "/api/config")
+
+    async def robot_api(self, req: Request):
+        """Passes the shared pages' calls on to the brain, with the robot's key added here."""
+        path = req.path_params["path"]
+        if path.split("/")[0] not in ROBOT_API or ".." in path:
+            return Response(status_code=404)
+        return await self.to_robot(req, "/api/" + quote(path))
+
+    async def to_robot(self, req: Request, path: str):
         if not self.ok(req):
             return Response(status_code=403)
         robot = self.state.get("robot")
         if not robot:
             return JSONResponse({"error": "not paired"}, status_code=400)
+        query = [(k, v) for k, v in req.query_params.multi_items() if k != "k"]
         try:
-            async with httpx2.AsyncClient(timeout=15, headers={"X-App-Key": robot["key"]}) as c:
-                if req.method == "GET":
-                    r = await c.get(f"{self.robot_base()}/api/config")
-                else:
-                    r = await c.put(f"{self.robot_base()}/api/config", content=await req.body(),
-                                    headers={"Content-Type": "application/json"})
+            # a new voice is downloaded while the call waits, so give answers time
+            async with httpx2.AsyncClient(timeout=httpx2.Timeout(300, connect=10)) as c:
+                r = await c.request(req.method, self.robot_base() + path, params=query, content=await req.body(),
+                                    headers={"X-App-Key": robot["key"], "Content-Type": "application/json"})
         except Exception as e:
             return JSONResponse({"error": f"Can't reach the robot ({e.__class__.__name__})."}, status_code=502)
         if r.status_code == 403:
@@ -433,6 +458,8 @@ class DesktopApp:
             Route("/api/pair/start", self.pair_start, methods=["POST"]),
             Route("/api/pair/finish", self.pair_finish, methods=["POST"]),
             Route("/api/forget", self.forget, methods=["POST"]),
+            Route("/assets/{name}", asset),
+            Route("/robot/api/{path:path}", self.robot_api, methods=["GET", "POST", "PUT", "DELETE"]),
             Route("/api/robot/config", self.robot_config, methods=["GET", "PUT"]),
             Route("/api/local/mcp", self.local_mcp, methods=["PUT"]),
             Route("/api/local/import-claude-desktop", self.import_claude_desktop, methods=["POST"]),
